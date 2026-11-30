@@ -81,6 +81,15 @@ fun EnergySheet(onDismiss: () -> Unit) {
                     learned = c.energyNow().second
                 }
             }, Modifier.fillMaxWidth(), allowNone = false)
+            Text("Took something?", style = MaterialTheme.typography.titleMedium)
+            var lastLogged by remember { mutableStateOf<String?>(null) }
+            io.github.cst1.remindr.ui.common.IntakeButtons(emptyMap(), { kind ->
+                scope.launch {
+                    lastLogged = c.actions.logIntake(kind)
+                    learned = c.energyNow().second
+                }
+            })
+            lastLogged?.let { Text("Logged: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
             Text("Your energy curve", style = MaterialTheme.typography.titleMedium)
             Text(
                 "The solid line is learned from your check-ins. Drag the dots to set your usual day.",

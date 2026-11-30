@@ -244,6 +244,14 @@ private fun Header(data: WidgetData) {
         }
         Spacer(GlanceModifier.width(6.dp))
         Box(
+            modifier = GlanceModifier.size(32.dp).background(GlanceTheme.colors.secondaryContainer).cornerRadius(16.dp)
+                .clickable(actionStartIntent(Intent().setClassName("io.github.cst1.remindr", MainActivity::class.java.name).putExtra(MainActivity.EXTRA_REQUEST, MainActivity.REQUEST_VOICE))),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("🎙", style = TextStyle(fontSize = 15.sp))
+        }
+        Spacer(GlanceModifier.width(6.dp))
+        Box(
             modifier = GlanceModifier.size(32.dp).background(GlanceTheme.colors.primary).cornerRadius(16.dp)
                 .clickable(actionStartIntent(Intent().setClassName("io.github.cst1.remindr", MainActivity::class.java.name).putExtra(MainActivity.EXTRA_QUICK_ADD, true))),
             contentAlignment = Alignment.Center,

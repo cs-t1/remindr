@@ -14,6 +14,8 @@ import io.github.cst1.remindr.domain.Proposal
 import io.github.cst1.remindr.domain.ProposalKind
 import io.github.cst1.remindr.domain.ScheduleStats
 import io.github.cst1.remindr.domain.TimedItem
+import io.github.cst1.remindr.notify.toRecord
+import io.github.cst1.remindr.ui.habits.habitProgress
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -64,6 +66,15 @@ class Advisor(private val c: AppContainer) {
             recentSleep = sleep,
             commute = settings.commute,
             userNote = userNote,
+            calendars = c.calendar.writableNames(),
+            overrun = c.focus.overrunFactor(),
+            habits = c.habitProgress().map { "${it.habit.title}: ${it.done} done, ${it.planned} planned of ${it.habit.perWeek}, ${it.habit.minutes} min each" },
+            warnings = io.github.cst1.remindr.domain.DayChecks.overload(
+                nowLocal.toLocalDate(),
+                events.map { io.github.cst1.remindr.domain.Block(it.title, it.start, it.end, it.energy) },
+                curve,
+                sleep.firstOrNull()?.takeIf { Duration.between(it.end, nowLocal).toHours() < 20 },
+            ),
         )
     }
 
@@ -85,8 +96,16 @@ class Advisor(private val c: AppContainer) {
                 val length = Duration.between(e.start, e.end)
                 c.calendar.move(e.id, start, p.end?.takeIf { it.isAfter(start) } ?: start.plus(length))
             }
+            ProposalKind.WAKE -> {
+                val calId = c.calendar.resolve("Alarms", emptyList(), settings.defaultCalendarId) ?: return "No writable calendar"
+                val start = p.start!!
+                c.calendar.insert(
+                    NewEvent(calendarId = calId, title = "⏰ Wake up", start = start, end = start.plusMinutes(10), allDay = false, description = p.reason, alertMinutes = null),
+                )
+                c.wake.refresh()
+            }
             ProposalKind.ADD_BLOCK, ProposalKind.BEDTIME -> {
-                val calId = settings.defaultCalendarId ?: c.calendar.calendars().firstOrNull { it.writable }?.id
+                val calId = c.calendar.resolve(p.calendar, emptyList(), settings.defaultCalendarId)
                     ?: return "No writable calendar"
                 val start = p.start!!
                 val end = p.end?.takeIf { it.isAfter(start) } ?: start.plusMinutes(15)
@@ -115,6 +134,55 @@ class Advisor(private val c: AppContainer) {
         c.nextUp.refresh()
         c.refreshWidgets()
         return "Applied"
+    }
+
+    suspend fun refreshTravel(
+        onControl: (io.github.cst1.remindr.ai.RunControl?) -> Unit = {},
+        onStatus: (String) -> Unit = {},
+    ): Int {
+        val settings = c.settings.current()
+        val hermes = c.smart.hermes(settings).getOrNull() ?: return 0
+        val now = Instant.now()
+        val events = c.calendar.instances(now, now.plus(Duration.ofHours(36)))
+            .filter { !it.allDay && it.calendarId !in settings.hiddenCalendars }
+            .sortedBy { it.begin }
+        val online = Regex("(meet\\.google|zoom|teams|http|online|visio)", RegexOption.IGNORE_CASE)
+        var lastPlace: String? = settings.commute.home.ifBlank { null }
+        var lastDay: java.time.LocalDate? = null
+        val legs = mutableListOf<io.github.cst1.remindr.ai.HermesClient.Leg>()
+        events.forEach { e ->
+            val day = e.begin.atZone(zone).toLocalDate()
+            if (day != lastDay) {
+                lastPlace = settings.commute.home.ifBlank { null }
+                lastDay = day
+            }
+            val place = e.location?.takeIf { it.isNotBlank() && !online.containsMatchIn(it) }
+            if (place != null) {
+                val from = lastPlace
+                if (from != null && !from.equals(place, ignoreCase = true)) {
+                    legs += io.github.cst1.remindr.ai.HermesClient.Leg(e.eventId, from, place, e.begin.atZone(zone).toLocalDateTime())
+                }
+                lastPlace = place
+            }
+        }
+        val minutes = hermes.travelTimes(legs.distinctBy { it.id }, settings.commute.mode, onControl, onStatus)
+        minutes.forEach { (id, m) ->
+            val meta = c.db.eventMeta().get(id) ?: io.github.cst1.remindr.data.db.EventMetaEntity(id)
+            c.db.eventMeta().upsert(meta.copy(travelMinutes = m))
+        }
+        if (minutes.isNotEmpty()) c.nextUp.refresh()
+        return minutes.size
+    }
+
+    suspend fun reality(): io.github.cst1.remindr.domain.RealityStats {
+        val since = Instant.now().minus(Duration.ofDays(60)).toEpochMilli()
+        val records = c.db.focus().finishedSince(since).map { it.toRecord() }
+        val pairs = c.reminders.doneSince(since).mapNotNull { r ->
+            val due = r.dueAt ?: return@mapNotNull null
+            val done = r.doneAt ?: return@mapNotNull null
+            if (r.allDay) null else Instant.ofEpochMilli(due).atZone(zone).toLocalDateTime() to Instant.ofEpochMilli(done).atZone(zone).toLocalDateTime()
+        }
+        return io.github.cst1.remindr.domain.Reality.stats(records, pairs)
     }
 
     suspend fun stats(weeks: Long = 8, categorize: Boolean): ScheduleStats {

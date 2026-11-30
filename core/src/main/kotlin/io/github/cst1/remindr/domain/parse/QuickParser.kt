@@ -22,6 +22,7 @@ data class ParsedEntry(
     val repeat: Repeat = Repeat.NONE,
     val tags: List<String> = emptyList(),
     val durationMinutes: Int? = null,
+    val calendar: String? = null,
 )
 
 class QuickParser(private val dayFirst: Boolean = true) {

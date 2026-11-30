@@ -49,6 +49,7 @@ import io.github.cst1.remindr.data.calendar.CalendarInfo
 import io.github.cst1.remindr.data.settings.AiProvider
 import io.github.cst1.remindr.data.settings.AppSettings
 import io.github.cst1.remindr.data.settings.SecretStore
+import io.github.cst1.remindr.ui.common.ChoiceRow
 import io.github.cst1.remindr.ui.common.Tile
 import kotlinx.coroutines.launch
 
@@ -73,7 +74,8 @@ fun SettingsScreen(onBack: () -> Unit) {
         ) {
             Tile {
                 Text("Assistant", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
-                Picker("Provider", s.aiProvider.label, AiProvider.entries.map { it.label }) { i -> set { it.copy(aiProvider = AiProvider.entries[i], aiModel = "") } }
+                Label("Provider")
+                ChoiceRow(listOf("Off", "Hermes", "Custom"), AiProvider.entries.indexOf(s.aiProvider), { i -> set { it.copy(aiProvider = AiProvider.entries[i], aiModel = "") } })
                 when (s.aiProvider) {
                     AiProvider.HERMES -> {
                         Field("Hermes API URL", s.hermesUrl, "http://eros.mesh.geosurge:8642/v1", error = urlError(s.hermesUrl, true)) { v -> set { it.copy(hermesUrl = v.trim()) } }
@@ -92,12 +94,26 @@ fun SettingsScreen(onBack: () -> Unit) {
             }
             Tile {
                 Text("Calendars", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                Text(
+                    "Hermes picks the calendar for each event. Quick add also files #work into a calendar named Work.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 val writable = calendars.filter { it.writable }
                 if (writable.isNotEmpty()) {
-                    val current = writable.firstOrNull { it.id == s.defaultCalendarId } ?: writable.first()
-                    Picker("New events go to", "${current.name} · ${current.account}", writable.map { "${it.name} · ${it.account}" }) { i ->
-                        set { it.copy(defaultCalendarId = writable[i].id) }
+                    Label("Log coffee and pills to")
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val chosen = s.intakeCalendarId ?: writable.firstOrNull { it.name.equals(it.account, true) }?.id ?: writable.first().id
+                        writable.forEach { cal ->
+                            androidx.compose.material3.FilterChip(
+                                selected = cal.id == chosen,
+                                onClick = { set { it.copy(intakeCalendarId = cal.id) } },
+                                label = { Text(cal.name) },
+                                shape = androidx.compose.foundation.shape.CircleShape,
+                            )
+                        }
                     }
+                    Label("Show in agenda")
                 }
                 calendars.forEach { cal ->
                     Toggle(cal.name, cal.id !in s.hiddenCalendars) { on ->
@@ -113,19 +129,41 @@ fun SettingsScreen(onBack: () -> Unit) {
                 Field("Usual commute (min)", s.commute.defaultMinutes.toString(), "30", KeyboardType.Number) { v ->
                     v.toIntOrNull()?.let { m -> set { it.copy(commute = it.commute.copy(defaultMinutes = m)) } }
                 }
-                Picker("Mode", s.commute.mode, listOf("transit", "walking", "cycling", "driving")) { i ->
-                    set { it.copy(commute = it.commute.copy(mode = listOf("transit", "walking", "cycling", "driving")[i])) }
-                }
+                Label("Mode")
+                val modes = listOf("transit", "walking", "cycling", "driving")
+                ChoiceRow(listOf("Transit", "Walk", "Bike", "Car"), modes.indexOf(s.commute.mode).coerceAtLeast(0), { i ->
+                    set { it.copy(commute = it.commute.copy(mode = modes[i])) }
+                })
             }
             Tile {
                 Text("Notifications", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
                 Toggle("Transition nudges", s.transitionNudges) { on -> set { it.copy(transitionNudges = on) } }
                 if (s.transitionNudges) {
-                    Picker("Nudge me", "${s.transitionLeadMinutes} min before", listOf(5, 10, 15, 20).map { "$it min before" }) { i ->
-                        set { it.copy(transitionLeadMinutes = listOf(5, 10, 15, 20)[i]) }
-                    }
+                    Label("Minutes before")
+                    val leads = listOf(5, 10, 15, 20)
+                    ChoiceRow(leads.map { "$it" }, leads.indexOf(s.transitionLeadMinutes).coerceAtLeast(0), { i ->
+                        set { it.copy(transitionLeadMinutes = leads[i]) }
+                    })
                 }
                 Toggle("Next-up Live Update", s.nextUpLiveUpdates) { on -> set { it.copy(nextUpLiveUpdates = on) } }
+                Toggle("Morning brief at 7:30", s.morningBrief) { on -> set { it.copy(morningBrief = on) } }
+                Toggle("Wake-up alarms from calendar", s.wakeAlarms) { on -> set { it.copy(wakeAlarms = on) } }
+                if (s.wakeAlarms) {
+                    Text(
+                        "Events in a calendar named Alarms, or titled \"Wake up…\" or \"⏰…\", ring as alarms.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    val ctx = LocalContext.current
+                    val nm = remember { ctx.getSystemService(android.app.NotificationManager::class.java) }
+                    if (android.os.Build.VERSION.SDK_INT >= 34 && !nm.canUseFullScreenIntent()) {
+                        OutlinedButton(onClick = {
+                            ctx.startActivity(
+                                android.content.Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, android.net.Uri.parse("package:${ctx.packageName}")),
+                            )
+                        }) { Text("Allow full-screen alarms") }
+                    }
+                }
                 Toggle("Energy check-in nudges (10, 14, 18 h)", s.checkInNudges) { on -> set { it.copy(checkInNudges = on) } }
             }
             Tile {
@@ -180,6 +218,9 @@ private fun SecretField(label: String, key: String) {
                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
                     Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("Saved on this phone", style = MaterialTheme.typography.bodyLarge)
+                    c.secrets.fingerprint(key)?.let {
+                        Text("Fingerprint $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
                 TextButton(onClick = { editing = true }) { Text("Replace") }
                 TextButton(onClick = { c.secrets.put(key, null); saved = false; editing = true }) { Text("Remove") }
@@ -222,25 +263,11 @@ private fun ConnectionTest(test: suspend () -> String) {
 }
 
 @Composable
-private fun Picker(label: String, value: String, options: List<String>, onPick: (Int) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box(Modifier.padding(vertical = 4.dp)) {
-        Surface(
-            onClick = { open = true },
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(value, style = MaterialTheme.typography.bodyLarge)
-                }
-                Icon(Icons.Rounded.ExpandMore, null)
-            }
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            options.forEachIndexed { i, o -> DropdownMenuItem(text = { Text(o) }, onClick = { onPick(i); open = false }) }
-        }
-    }
+private fun Label(text: String) {
+    Text(
+        text,
+        modifier = Modifier.padding(top = 10.dp, bottom = 6.dp),
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }

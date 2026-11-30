@@ -45,6 +45,9 @@ data class AppSettings(
     val transitionLeadMinutes: Int = 10,
     val commute: Commute = Commute(),
     val healthConnectSleep: Boolean = false,
+    val morningBrief: Boolean = true,
+    val wakeAlarms: Boolean = true,
+    val intakeCalendarId: Long? = null,
     val hermesUrl: String = "",
     val hermesConversation: String = "remindr-planning",
 )
@@ -67,6 +70,9 @@ class SettingsStore(private val context: Context) {
         val commuteMinutes = intPreferencesKey("commute_minutes")
         val commuteMode = stringPreferencesKey("commute_mode")
         val healthSleep = booleanPreferencesKey("health_connect_sleep")
+        val morningBrief = booleanPreferencesKey("morning_brief")
+        val wakeAlarms = booleanPreferencesKey("wake_alarms")
+        val intakeCalendar = longPreferencesKey("intake_calendar")
         val hermesUrl = stringPreferencesKey("hermes_url")
         val hermesConversation = stringPreferencesKey("hermes_conversation")
     }
@@ -94,6 +100,9 @@ class SettingsStore(private val context: Context) {
             mode = p[Keys.commuteMode] ?: "transit",
         ),
         healthConnectSleep = p[Keys.healthSleep] ?: false,
+        morningBrief = p[Keys.morningBrief] ?: true,
+        wakeAlarms = p[Keys.wakeAlarms] ?: true,
+        intakeCalendarId = p[Keys.intakeCalendar],
         hermesUrl = p[Keys.hermesUrl].orEmpty(),
         hermesConversation = p[Keys.hermesConversation] ?: "remindr-planning",
     )
@@ -117,6 +126,9 @@ class SettingsStore(private val context: Context) {
             p[Keys.commuteMinutes] = s.commute.defaultMinutes
             p[Keys.commuteMode] = s.commute.mode
             p[Keys.healthSleep] = s.healthConnectSleep
+            p[Keys.morningBrief] = s.morningBrief
+            p[Keys.wakeAlarms] = s.wakeAlarms
+            s.intakeCalendarId?.let { p[Keys.intakeCalendar] = it } ?: p.remove(Keys.intakeCalendar)
             p[Keys.hermesUrl] = s.hermesUrl
             p[Keys.hermesConversation] = s.hermesConversation
         }
@@ -161,6 +173,11 @@ class SecretStore(context: Context) {
     }
 
     fun has(name: String) = prefs.contains(name)
+
+    fun fingerprint(name: String): String? = get(name)?.let { v ->
+        java.security.MessageDigest.getInstance("SHA-256").digest(v.toByteArray())
+            .joinToString("") { "%02x".format(it) }.take(8)
+    }
 
     companion object {
         private const val ALIAS = "remindr-secrets"

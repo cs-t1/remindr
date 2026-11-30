@@ -109,6 +109,19 @@ class CalendarRepository(private val context: Context) {
         } ?: emptyList()
     }
 
+    suspend fun resolve(name: String?, tags: List<String> = emptyList(), fallback: Long? = null): Long? {
+        val writable = calendars().filter { it.writable && it.visible }
+        if (writable.isEmpty()) return null
+        fun match(q: String) = writable.firstOrNull { it.name.equals(q, true) }
+            ?: writable.firstOrNull { it.name.contains(q, true) || q.contains(it.name, true) }
+        name?.trim()?.takeIf { it.isNotEmpty() }?.let { q -> match(q)?.let { return it.id } }
+        tags.forEach { t -> match(t)?.let { return it.id } }
+        fallback?.let { id -> writable.firstOrNull { it.id == id }?.let { return it.id } }
+        return (writable.firstOrNull { it.name.equals(it.account, true) } ?: writable.first()).id
+    }
+
+    suspend fun writableNames(): List<String> = calendars().filter { it.writable && it.visible }.map { it.name }.distinct()
+
     suspend fun instances(from: Instant, to: Instant): List<CalendarEvent> = withContext(Dispatchers.IO) {
         if (!hasPermission()) return@withContext emptyList()
         val uri = Instances.CONTENT_URI.buildUpon().also {
@@ -216,28 +229,10 @@ class CalendarRepository(private val context: Context) {
                 },
             )
         }
-        event.energy?.let { setEnergy(id, it) }
         id
     }
 
     suspend fun setEnergy(eventId: Long, energy: Energy?) = withContext(Dispatchers.IO) {
-        resolver.delete(
-            ExtendedProperties.CONTENT_URI,
-            "${ExtendedProperties.EVENT_ID} = ? AND ${ExtendedProperties.NAME} = ?",
-            arrayOf(eventId.toString(), EnergyMarker.PROPERTY),
-        )
-        if (energy != null) {
-            runCatching {
-                resolver.insert(
-                    ExtendedProperties.CONTENT_URI,
-                    ContentValues().apply {
-                        put(ExtendedProperties.EVENT_ID, eventId)
-                        put(ExtendedProperties.NAME, EnergyMarker.PROPERTY)
-                        put(ExtendedProperties.VALUE, energy.value.toString())
-                    },
-                )
-            }
-        }
         val current = resolver.query(
             ContentUris.withAppendedId(Events.CONTENT_URI, eventId), arrayOf(Events.DESCRIPTION), null, null, null,
         )?.use { if (it.moveToFirst()) it.getString(0) else null }
@@ -246,6 +241,14 @@ class CalendarRepository(private val context: Context) {
             ContentValues().apply { put(Events.DESCRIPTION, EnergyMarker.write(current, energy)) },
             null, null,
         )
+    }
+
+    suspend fun updateTitle(eventId: Long, title: String): Boolean = withContext(Dispatchers.IO) {
+        resolver.update(
+            ContentUris.withAppendedId(Events.CONTENT_URI, eventId),
+            ContentValues().apply { put(Events.TITLE, title) },
+            null, null,
+        ) > 0
     }
 
     suspend fun move(eventId: Long, start: LocalDateTime, end: LocalDateTime) = withContext(Dispatchers.IO) {

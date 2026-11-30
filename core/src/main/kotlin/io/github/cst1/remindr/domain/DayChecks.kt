@@ -25,6 +25,7 @@ object DayChecks {
         if (sorted.any { !it.start.isAfter(now) && it.end.isAfter(now) }) return null
         val next = sorted.firstOrNull { it.start.isAfter(now) && it.start.toLocalDate() == now.toLocalDate() } ?: return null
         val since = sorted.filter { !it.end.isAfter(now) && it.end.toLocalDate() == now.toLocalDate() }.maxOfOrNull { it.end }
+            ?: minOf(now.toLocalDate().atTime(7, 0), now)
         return FreeGap(since, next.start, next)
     }
 

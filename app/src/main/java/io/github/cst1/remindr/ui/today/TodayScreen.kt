@@ -19,6 +19,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
@@ -61,7 +62,7 @@ import java.time.format.TextStyle
 import java.util.Locale
 
 @Composable
-fun TodayScreen(onOpenSettings: () -> Unit, onOpenPlan: () -> Unit, focusQuickAdd: Boolean, sharedText: String?) {
+fun TodayScreen(onOpenSettings: () -> Unit, onOpenPlan: () -> Unit, request: Pair<String, Long>?, sharedText: String?) {
     val c = LocalContext.current.container
     val vm: TodayViewModel = viewModel { TodayViewModel(c) }
     val agendaVm: AgendaViewModel = viewModel { AgendaViewModel(c) }
@@ -70,28 +71,38 @@ fun TodayScreen(onOpenSettings: () -> Unit, onOpenPlan: () -> Unit, focusQuickAd
     var energySheet by remember { mutableStateOf(false) }
     var sleepSheet by remember { mutableStateOf(false) }
     var openItem by remember { mutableStateOf<AgendaItem?>(null) }
+    var amnesty by remember { mutableStateOf(false) }
+    var habits by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
     LaunchedEffect(sharedText) { sharedText?.let(vm.quickAdd::onText) }
+    LaunchedEffect(request) {
+        when (request?.first) {
+            io.github.cst1.remindr.MainActivity.REQUEST_ENERGY -> energySheet = true
+            io.github.cst1.remindr.MainActivity.REQUEST_AMNESTY -> amnesty = true
+        }
+    }
 
-    QuickAddScaffold(vm.quickAdd, snackbar) { padding ->
+    QuickAddScaffold(vm.quickAdd, snackbar, request) { padding ->
         BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
             val twoPane = maxWidth >= 600.dp
             val bentoColumns = if (maxWidth >= 900.dp) 2 else 1
             if (twoPane) {
                 Row(Modifier.fillMaxSize()) {
                     Bento(state, Modifier.weight(1f), columns = bentoColumns, onOpenSettings, onOpenPlan,
-                        { energySheet = true }, { sleepSheet = true }, { openItem = it }, vm::toggle, showToday = false)
+                        { energySheet = true }, { sleepSheet = true }, { openItem = it }, vm::toggle, showToday = false, onAmnesty = { amnesty = true }, onTake = vm::take, onHabits = { habits = true })
                     AgendaList(agendaVm, Modifier.weight(1f).padding(end = 16.dp), onOpen = { openItem = it })
                 }
             } else {
                 Bento(state, Modifier.fillMaxSize(), columns = 1, onOpenSettings, onOpenPlan,
-                    { energySheet = true }, { sleepSheet = true }, { openItem = it }, vm::toggle, showToday = true)
+                    { energySheet = true }, { sleepSheet = true }, { openItem = it }, vm::toggle, showToday = true, onAmnesty = { amnesty = true }, onTake = vm::take, onHabits = { habits = true })
             }
         }
     }
 
     if (energySheet) EnergySheet(onDismiss = { energySheet = false; vm.refresh() })
+    if (amnesty) io.github.cst1.remindr.ui.sheets.AmnestySheet(onDismiss = { amnesty = false; vm.refresh() })
+    if (habits) io.github.cst1.remindr.ui.habits.HabitsSheet(onDismiss = { habits = false; vm.refresh() })
     if (sleepSheet) SleepSheet(onDismiss = { sleepSheet = false; vm.refresh() })
     openItem?.let { ItemSheet(it, onDismiss = { openItem = null; vm.refresh(); agendaVm.refresh() }) }
 }
@@ -108,6 +119,9 @@ private fun Bento(
     onOpen: (AgendaItem) -> Unit,
     onToggle: (AgendaItem.Reminder) -> Unit,
     showToday: Boolean,
+    onAmnesty: () -> Unit = {},
+    onTake: (io.github.cst1.remindr.domain.Intake) -> Unit = {},
+    onHabits: () -> Unit = {},
 ) {
     val full = GridItemSpan(columns * 2)
     LazyVerticalGrid(
@@ -118,10 +132,40 @@ private fun Bento(
         contentPadding = androidx.compose.foundation.layout.PaddingValues(LocalDense.current.gutter),
     ) {
         item(span = { full }) { Header(onOpenSettings) }
+        s.focus?.let { f -> item(span = { full }) { FocusTile(f) } }
         item { EnergyTile(s, onEnergy) }
         item { SleepTile(s, onSleep) }
+        item(span = { full }) { io.github.cst1.remindr.ui.common.IntakeButtons(s.intakes, onTake) }
         item(span = { GridItemSpan(columns.coerceAtLeast(1) * if (columns > 1) 1 else 2) }) { NextUpTile(s, onOpen) }
+        if (s.warnings.isNotEmpty()) item(span = { full }) { HeadsUpTile(s.warnings) }
+        if (s.stale > 0) item(span = { full }) {
+            Tile(container = MaterialTheme.colorScheme.surfaceContainerHigh, onClick = onAmnesty) {
+                Text("${s.stale} stale to-do${if (s.stale == 1) "" else "s"}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                Text("Overdue for days. Sweep them: drop, move, or park for someday.", style = MaterialTheme.typography.bodySmall)
+            }
+        }
         item(span = { GridItemSpan(columns.coerceAtLeast(1) * if (columns > 1) 1 else 2) }) { AdvisorTile(s, onOpenPlan) }
+        item(span = { full }) {
+            Tile(container = MaterialTheme.colorScheme.surfaceContainerLowest, onClick = onHabits) {
+                Text("Habits this week", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (s.habits.isEmpty()) {
+                    Text("Say how often, not when: \"Gym 3× a week\".", style = MaterialTheme.typography.bodyMedium)
+                } else {
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
+                        s.habits.forEach { h ->
+                            val met = h.done >= h.habit.perWeek
+                            androidx.compose.material3.Surface(
+                                shape = androidx.compose.foundation.shape.CircleShape,
+                                color = if (met) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = if (met) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer,
+                            ) {
+                                Text("${h.habit.title} ${h.done}/${h.habit.perWeek}", Modifier.padding(horizontal = 12.dp, vertical = 6.dp), style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if (showToday) {
             item(span = { full }) {
                 Tile {
@@ -222,6 +266,17 @@ private fun NextUpTile(s: TodayState, onOpen: (AgendaItem) -> Unit) {
             listOfNotNull("${next.start.format(timeFormat)} – ${next.end.format(timeFormat)}", next.event.location).joinToString(" · "),
             style = MaterialTheme.typography.bodyMedium,
         )
+        val gap = s.freeGap
+        if (!started && gap != null) {
+            Spacer(Modifier.padding(4.dp))
+            Text("${hm(gap.minutesLeft(now))} free until then", style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.padding(2.dp))
+            LinearWavyProgressIndicator(
+                progress = { gap.elapsed(now) },
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.inversePrimary,
+            )
+        }
         if (started) {
             val total = Duration.between(next.start, next.end).toMinutes().coerceAtLeast(1)
             val done = Duration.between(next.start, now).toMinutes()
@@ -233,6 +288,35 @@ private fun NextUpTile(s: TodayState, onOpen: (AgendaItem) -> Unit) {
             )
         }
     }
+}
+
+@Composable
+private fun FocusTile(f: io.github.cst1.remindr.data.db.FocusSessionEntity) {
+    val open = io.github.cst1.remindr.ui.focus.LocalOpenFocus.current
+    val left = ((f.startedAt + f.plannedMinutes * 60_000L - System.currentTimeMillis()) / 60_000)
+    Tile(container = MaterialTheme.colorScheme.primary, content = MaterialTheme.colorScheme.onPrimary, onClick = open) {
+        Text("Focusing", style = MaterialTheme.typography.labelLarge)
+        Text(f.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium)
+        Text(if (left >= 0) "${hm(left)} left" else "${hm(-left)} over", style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun HeadsUpTile(warnings: List<String>) {
+    Tile(container = MaterialTheme.colorScheme.tertiaryContainer, content = MaterialTheme.colorScheme.onTertiaryContainer) {
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Icon(Icons.Rounded.WarningAmber, null)
+            Spacer(Modifier.width(8.dp))
+            Text("Heads-up", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+        }
+        warnings.take(3).forEach { Text("• $it", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp)) }
+    }
+}
+
+fun hm(minutes: Long): String = when {
+    minutes < 60 -> "$minutes min"
+    minutes % 60 == 0L -> "${minutes / 60} h"
+    else -> "${minutes / 60} h ${minutes % 60}"
 }
 
 @Composable

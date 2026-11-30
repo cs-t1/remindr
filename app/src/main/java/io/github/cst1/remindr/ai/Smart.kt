@@ -39,6 +39,8 @@ class SmartParse {
     var energy: String = ""
     @JsonPropertyDescription("NONE, DAILY, WEEKDAYS, WEEKLY, MONTHLY or YEARLY")
     var repeat: String = "NONE"
+    @JsonPropertyDescription("Which of the listed calendars it belongs in, copied exactly, or empty")
+    var calendar: String = ""
 }
 
 class EnergyGuess {
@@ -52,7 +54,7 @@ class EnergyGuesses {
 }
 
 class AdviceItem {
-    @JsonPropertyDescription("schedule_todo, move_event, add_block or bedtime")
+    @JsonPropertyDescription("schedule_todo, move_event, add_block, bedtime or wake")
     var kind: String = ""
     @JsonPropertyDescription("Id of the to-do or event this acts on, or empty for add_block and bedtime")
     var refId: String = ""
@@ -66,6 +68,8 @@ class AdviceItem {
     var blockType: String = ""
     @JsonPropertyDescription("One short, kind sentence explaining why")
     var reason: String = ""
+    @JsonPropertyDescription("For add_block and bedtime: which listed calendar to write it to, or empty")
+    var calendar: String = ""
 }
 
 class AdviceOut {
@@ -81,6 +85,31 @@ class CategoryItem {
 
 class CategoryOut {
     var items: List<CategoryItem> = emptyList()
+}
+
+class StepOut {
+    @JsonPropertyDescription("A small, concrete first-person action, under 8 words")
+    var title: String = ""
+    @JsonPropertyDescription("Minutes it takes, 5 to 30")
+    var minutes: Int = 10
+    @JsonPropertyDescription("low, medium or high")
+    var energy: String = ""
+}
+
+class StepsOut {
+    var steps: List<StepOut> = emptyList()
+}
+
+class TriageItem {
+    var id: String = ""
+    @JsonPropertyDescription("drop, tomorrow, next_week, someday, chunk or keep")
+    var action: String = "keep"
+    @JsonPropertyDescription("Five words at most")
+    var reason: String = ""
+}
+
+class TriageOut {
+    var items: List<TriageItem> = emptyList()
 }
 
 class TextOut {
@@ -200,7 +229,7 @@ class SmartService(private val secrets: SecretStore) {
         }
     }
 
-    suspend fun parse(settings: AppSettings, text: String, now: LocalDateTime, zone: ZoneId): ParsedEntry? {
+    suspend fun parse(settings: AppSettings, text: String, now: LocalDateTime, zone: ZoneId, calendars: List<String> = emptyList()): ParsedEntry? {
         val m = model(settings) ?: return null
         val system = """
             You turn one line typed into a calendar app's quick-add bar into a structured entry.
@@ -208,8 +237,9 @@ class SmartService(private val secrets: SecretStore) {
             Resolve relative dates against the current local time. Default event length is one hour.
             Infer energy only from how demanding the item sounds (deep work, exercise: high; admin, errands: medium; calls, light chores: low).
             Keep the title short, without the date, time, place or energy words.
+            Pick the calendar it belongs in from the user's list (work things in a work calendar, and so on).
         """.trimIndent()
-        val user = "Now: ${now.format(dayFmt)} ($zone)\nText: $text"
+        val user = "Now: ${now.format(dayFmt)} ($zone)\nCalendars: ${calendars.joinToString()}\nText: $text"
         val r = runCatching { m.ask(system, user, SmartParse::class.java) }.getOrNull() ?: return null
         val start = r.start.takeIf { it.isNotBlank() }?.let { runCatching { LocalDateTime.parse(it, fmt) }.getOrNull() }
         val end = r.end.takeIf { it.isNotBlank() }?.let { runCatching { LocalDateTime.parse(it, fmt) }.getOrNull() }
@@ -226,6 +256,7 @@ class SmartService(private val secrets: SecretStore) {
             location = r.location.ifBlank { null },
             energy = energyOf(r.energy),
             repeat = runCatching { Repeat.valueOf(r.repeat.uppercase()) }.getOrDefault(Repeat.NONE),
+            calendar = r.calendar.ifBlank { null },
         )
     }
 
@@ -247,8 +278,10 @@ class SmartService(private val secrets: SecretStore) {
             - move_event: move an event marked movable=yes when the day is overloaded, sleep was short, or the user asked. Keep its duration.
             - add_block: commute blocks ending at an event's start when its location differs from the previous place (estimate realistic travel for the commute mode; use the usual commute minutes between home and work), short breaks between long stretches, a meal, a focus block at peak energy, or a wind-down block before bed.
             - bedtime: one suggested bedtime tonight, earlier when last night was short or there is sleep debt.
+            - wake: one wake-up alarm for tomorrow morning, leaving enough time before the first commitment (and its commute) and protecting sleep.
             Short sleep (under ~6.5 h) or a late bedtime lowers today's energy: lighten the afternoon, move high-energy to-dos to tomorrow's peak, add recovery breaks.
             What the user says about today overrides your assumptions.
+            For blocks you add, pick the fitting calendar from the user's list.
             Never overlap events that are not movable. Never schedule anything in the past. Prefer five or fewer items; empty is fine when the day already works.
         """.trimIndent()
         val r = runCatching { m.ask(system, ctx.render(), AdviceOut::class.java) }.getOrNull() ?: return null
@@ -258,6 +291,7 @@ class SmartService(private val secrets: SecretStore) {
                 "move_event" -> ProposalKind.MOVE_EVENT
                 "add_block" -> ProposalKind.ADD_BLOCK
                 "bedtime" -> ProposalKind.BEDTIME
+                "wake" -> ProposalKind.WAKE
                 else -> return@mapNotNull null
             }
             Proposal(
@@ -268,6 +302,7 @@ class SmartService(private val secrets: SecretStore) {
                 end = item.end.toLocal(),
                 reason = item.reason,
                 blockType = item.blockType.ifBlank { null },
+                calendar = item.calendar.ifBlank { null },
             )
         }
         return PlanRules.validate(DayAdvice(r.summary, proposals), ctx)
@@ -287,6 +322,31 @@ class SmartService(private val secrets: SecretStore) {
             r.items.forEach { if (it.category.isNotBlank()) out[it.title] = it.category.trim() }
         }
         return out
+    }
+
+    data class Step(val title: String, val minutes: Int, val energy: Energy?)
+
+    suspend fun chunk(settings: AppSettings, title: String, note: String): List<Step>? {
+        val m = model(settings) ?: return null
+        val system = """
+            Break a to-do into 3 to 6 tiny steps for someone with ADHD, so starting feels easy.
+            The first step takes under 10 minutes and needs no decisions. Each step is a concrete action, not a goal.
+        """.trimIndent()
+        val user = "To-do: $title" + if (note.isNotBlank()) "\nNotes: $note" else ""
+        val r = runCatching { m.ask(system, user, StepsOut::class.java) }.getOrNull() ?: return null
+        return r.steps.filter { it.title.isNotBlank() }.map { Step(it.title.trim(), it.minutes.coerceIn(5, 60), energyOf(it.energy)) }
+    }
+
+    suspend fun triage(settings: AppSettings, items: List<Pair<Long, String>>): Map<Long, Pair<String, String>> {
+        if (items.isEmpty()) return emptyMap()
+        val m = model(settings) ?: return emptyMap()
+        val system = """
+            These to-dos are overdue by days or weeks. For each, suggest one action: drop (no longer matters), tomorrow,
+            next_week, someday (keep but undated), chunk (too big to start), or keep. Be honest and kind; dropping is fine.
+        """.trimIndent()
+        val user = items.joinToString("\n") { "${it.first}: ${it.second}" }
+        val r = runCatching { m.ask(system, user, TriageOut::class.java) }.getOrNull() ?: return emptyMap()
+        return r.items.mapNotNull { t -> t.id.toLongOrNull()?.let { it to (t.action.lowercase() to t.reason) } }.toMap()
     }
 
     suspend fun narrate(settings: AppSettings, stats: String): String? {

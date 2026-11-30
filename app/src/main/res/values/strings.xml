@@ -2,4 +2,11 @@
     <string name="app_name">remindr</string>
     <string name="widget_agenda">Agenda</string>
     <string name="widget_agenda_description">Today, your energy, and what\'s next</string>
+    <string name="shortcut_add">Add</string>
+    <string name="shortcut_add_long">Add event, reminder or note</string>
+    <string name="shortcut_voice">Voice add</string>
+    <string name="shortcut_energy">Log energy</string>
+    <string name="shortcut_plan">Plan my day</string>
+    <string name="tile_quick_add">Quick add</string>
+    <string name="tile_energy">Log energy</string>
 </resources>

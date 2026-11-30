@@ -90,9 +90,15 @@ private fun ReminderEditor(item: AgendaItem.Reminder, onDone: () -> Unit) {
     var repeatMenu by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<NoteEntity?>(null) }
     var noteText by remember { mutableStateOf("") }
+    var steps by remember { mutableStateOf<List<io.github.cst1.remindr.data.db.ReminderEntity>>(emptyList()) }
+    var proposed by remember { mutableStateOf<List<io.github.cst1.remindr.ai.SmartService.Step>?>(null) }
+    var info by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var workHours by remember { mutableStateOf(2) }
     LaunchedEffect(r.id) {
         note = c.db.notes().forReminder(r.id)
         noteText = note?.body.orEmpty()
+        steps = c.reminders.children(r.id)
     }
     val due = r.dueAt?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDateTime() }
 
@@ -109,15 +115,63 @@ private fun ReminderEditor(item: AgendaItem.Reminder, onDone: () -> Unit) {
             }
         }
     }
+    val openFocus = io.github.cst1.remindr.ui.focus.LocalOpenFocus.current
+    Button(onClick = {
+        scope.launch {
+            c.actions.saveReminder(r)
+            val minutes = io.github.cst1.remindr.domain.Reality.padded(r.durationMinutes, c.focus.overrunFactor())
+            c.focus.start(r.title, "r${r.id}", minutes, Energy.ofOrNull(r.energy))
+            onDone()
+            openFocus()
+        }
+    }) { Text("Focus on this now") }
     FilledTonalButton(onClick = {
         scope.launch {
-            val slot = findSlot(c, Energy.ofOrNull(r.energy) ?: Energy.MEDIUM, r.durationMinutes)
+            val slot = findSlot(c, Energy.ofOrNull(r.energy) ?: Energy.MEDIUM, io.github.cst1.remindr.domain.Reality.padded(r.durationMinutes, c.focus.overrunFactor()))
             if (slot != null) r = r.copy(dueAt = slot.atZone(zone).toInstant().toEpochMilli(), allDay = false)
         }
     }) {
         Icon(Icons.Rounded.AutoAwesome, null)
         Text("  Find a slot that fits my energy")
     }
+    if (steps.isNotEmpty()) {
+        Text("Steps · ${steps.count { it.done }}/${steps.size}", style = MaterialTheme.typography.labelLarge)
+        steps.forEach { st ->
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, modifier = Modifier.padding(vertical = 2.dp)) {
+                io.github.cst1.remindr.ui.common.CheckCircle(st.done) {
+                    scope.launch {
+                        if (st.done) c.actions.reopenReminder(st.id) else c.actions.completeReminder(st.id)
+                        steps = c.reminders.children(r.id)
+                    }
+                }
+                Text("  ${st.title}", style = MaterialTheme.typography.bodyMedium)
+                Text("  ${st.durationMinutes} min", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(enabled = !busy, onClick = {
+            scope.launch {
+                busy = true
+                proposed = c.smart.chunk(c.settings.current(), r.title, noteText)
+                if (proposed == null) info = "Connect Hermes to break tasks down."
+                busy = false
+            }
+        }) { Text(if (busy) "Thinking…" else "Break it down") }
+    }
+    if (due != null) {
+        Text("Work needed before it's due", style = MaterialTheme.typography.labelLarge)
+        val options = listOf(1, 2, 4, 8)
+        io.github.cst1.remindr.ui.common.ChoiceRow(options.map { "$it h" }, options.indexOf(workHours), { workHours = options[it] })
+        FilledTonalButton(onClick = {
+            scope.launch {
+                c.actions.saveReminder(r)
+                val n = c.actions.spread(r, workHours * 60)
+                info = if (n == 0) "No free slots left before it's due." else "Planned $n work sessions in your calendar."
+            }
+        }) { Text("Spread work sessions before the due date") }
+    }
+    info?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
     OutlinedTextField(noteText, { noteText = it }, Modifier.fillMaxWidth(), label = { Text("Note") }, minLines = 3, shape = MaterialTheme.shapes.medium)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = {
@@ -133,6 +187,39 @@ private fun ReminderEditor(item: AgendaItem.Reminder, onDone: () -> Unit) {
         }
     }
 
+    proposed?.let { list ->
+        AlertDialog(
+            onDismissRequest = { proposed = null },
+            title = { Text("Smaller steps") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    list.forEachIndexed { i, st -> Text("${i + 1}. ${st.title} · ${st.minutes} min${st.energy?.let { " ${it.emoji}" } ?: ""}") }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    scope.launch {
+                        c.actions.saveReminder(r)
+                        val ids = c.actions.addSteps(r, list)
+                        ids.firstOrNull()?.let { c.actions.scheduleFirstStep(it) }
+                        steps = c.reminders.children(r.id)
+                        info = "Added ${ids.size} steps; the first one is scheduled."
+                        proposed = null
+                    }
+                }) { Text("Add, schedule step 1") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    scope.launch {
+                        c.actions.saveReminder(r)
+                        c.actions.addSteps(r, list)
+                        steps = c.reminders.children(r.id)
+                        proposed = null
+                    }
+                }) { Text("Just add") }
+            },
+        )
+    }
     if (pickDate) {
         val dp = rememberDatePickerState(initialSelectedDateMillis = (due?.toLocalDate() ?: LocalDate.now()).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
         DatePickerDialog(
@@ -200,6 +287,18 @@ private fun EventDetail(item: AgendaItem.Event, onDone: () -> Unit) {
         if (e.writable) scope.launch { c.calendar.setEnergy(e.eventId, new) }
     }, Modifier.fillMaxWidth())
     if (!e.writable) Text("This calendar is read-only, so the energy tag stays on this phone.", style = MaterialTheme.typography.bodySmall)
+    if (!e.allDay && item.end.isAfter(LocalDateTime.now())) {
+        val openFocus = io.github.cst1.remindr.ui.focus.LocalOpenFocus.current
+        FilledTonalButton(onClick = {
+            scope.launch {
+                val from = maxOf(LocalDateTime.now(), item.start)
+                val minutes = java.time.Duration.between(from, item.end).toMinutes().toInt().coerceAtLeast(5)
+                c.focus.start(e.title, "e${e.eventId}", minutes, energy)
+                onDone()
+                openFocus()
+            }
+        }) { Text("Focus mode for this event") }
+    }
     OutlinedTextField(noteText, { noteText = it }, Modifier.fillMaxWidth(), label = { Text("Note") }, minLines = 3, shape = MaterialTheme.shapes.medium)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = {

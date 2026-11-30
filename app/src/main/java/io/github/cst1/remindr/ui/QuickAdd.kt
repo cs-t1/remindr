@@ -33,7 +33,7 @@ class QuickAdd(private val c: AppContainer, private val scope: CoroutineScope, p
         val value = text.value.ifBlank { return }
         scope.launch {
             busy.value = true
-            val parsed = c.smart.parse(c.settings.current(), value, LocalDateTime.now(), ZoneId.systemDefault())
+            val parsed = c.smart.parse(c.settings.current(), value, LocalDateTime.now(), ZoneId.systemDefault(), c.calendar.writableNames())
             busy.value = false
             if (parsed == null) {
                 onMessage("Couldn't reach your AI model. The on-device parse is still here.")

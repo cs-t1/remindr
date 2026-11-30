@@ -4,11 +4,15 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.cst1.remindr.AppContainer
 import io.github.cst1.remindr.data.settings.AiProvider
+import io.github.cst1.remindr.domain.Block
+import io.github.cst1.remindr.domain.DayChecks
 import io.github.cst1.remindr.domain.Energy
+import io.github.cst1.remindr.domain.FreeGap
 import io.github.cst1.remindr.domain.PlanRules
 import io.github.cst1.remindr.domain.Sleep
 import io.github.cst1.remindr.ui.AgendaItem
 import io.github.cst1.remindr.ui.QuickAdd
+import io.github.cst1.remindr.ui.habits.habitProgress
 import io.github.cst1.remindr.ui.loadAgenda
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,6 +31,12 @@ data class TodayState(
     val nextUp: AgendaItem.Event? = null,
     val today: List<AgendaItem> = emptyList(),
     val advisorHint: String = "Tell me about today and I'll reshuffle it around your energy, sleep and commute.",
+    val freeGap: FreeGap? = null,
+    val focus: io.github.cst1.remindr.data.db.FocusSessionEntity? = null,
+    val stale: Int = 0,
+    val intakes: Map<io.github.cst1.remindr.domain.Intake, Int> = emptyMap(),
+    val habits: List<io.github.cst1.remindr.ui.habits.HabitProgress> = emptyList(),
+    val warnings: List<String> = emptyList(),
 )
 
 class TodayViewModel(private val c: AppContainer) : ViewModel() {
@@ -43,12 +53,20 @@ class TodayViewModel(private val c: AppContainer) : ViewModel() {
                 c.db.checkIns().since(0).map { },
                 c.db.sleep().latestFlow().map { },
                 c.settings.settings.map { },
+                c.db.focus().activeFlow().map { },
             ).collect { load() }
         }
     }
 
     fun refresh() {
         viewModelScope.launch { load() }
+    }
+
+    fun take(kind: io.github.cst1.remindr.domain.Intake) {
+        viewModelScope.launch {
+            messages.tryEmit("Logged: ${c.actions.logIntake(kind)}")
+            load()
+        }
     }
 
     fun toggle(item: AgendaItem.Reminder) {
@@ -59,8 +77,9 @@ class TodayViewModel(private val c: AppContainer) : ViewModel() {
     }
 
     private suspend fun load() {
+        c.focus.expireStale()
         val now = LocalDateTime.now()
-        val (energy, _, checkIns) = c.energyNow()
+        val (energy, curve, checkIns) = c.energyNow()
         val day = c.loadAgenda(LocalDate.now(), 1).first()
         val events = day.items.filterIsInstance<AgendaItem.Event>().filter { !it.allDay && it.end.isAfter(now) }
         val next = events.firstOrNull { !it.start.isAfter(now) } ?: events.firstOrNull()
@@ -80,7 +99,17 @@ class TodayViewModel(private val c: AppContainer) : ViewModel() {
             debt > 2 -> "You're ${"%.1f".format(debt)} h behind on sleep this week. Let's protect tonight."
             else -> "Tell me about today and I'll reshuffle it around your energy, sleep and commute."
         }
+        val blocks = day.items.filterIsInstance<AgendaItem.Event>().filter { !it.allDay }
+            .map { Block(it.title, it.start, it.end, it.energy) }
         _state.value = TodayState(
+            freeGap = DayChecks.freeGap(blocks, now),
+            focus = c.db.focus().active(),
+            habits = c.habitProgress(),
+            intakes = c.db.intakes().since(now.toLocalDate().atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli())
+                .groupBy { runCatching { io.github.cst1.remindr.domain.Intake.valueOf(it.kind) }.getOrNull() }
+                .filterKeys { it != null }.mapKeys { it.key!! }.mapValues { (_, v) -> v.sumOf { it.count } },
+            stale = c.reminders.staleBefore(java.time.Instant.now().minus(java.time.Duration.ofDays(io.github.cst1.remindr.ui.sheets.STALE_DAYS)).toEpochMilli()).size,
+            warnings = DayChecks.overload(now.toLocalDate(), blocks, curve, last),
             energy = energy,
             checkedInRecently = checkIns.firstOrNull()?.let { Duration.between(it.at, java.time.Instant.now()).toMinutes() < 90 } == true,
             lastSleep = last,

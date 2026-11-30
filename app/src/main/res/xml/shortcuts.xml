@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="quick_add" android:enabled="true" android:icon="@drawable/ic_shortcut_add"
+        android:shortcutShortLabel="@string/shortcut_add" android:shortcutLongLabel="@string/shortcut_add_long">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="io.github.cst1.remindr"
+            android:targetClass="io.github.cst1.remindr.MainActivity">
+            <extra android:name="request" android:value="quick_add" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="voice" android:enabled="true" android:icon="@drawable/ic_shortcut_mic"
+        android:shortcutShortLabel="@string/shortcut_voice" android:shortcutLongLabel="@string/shortcut_voice">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="io.github.cst1.remindr"
+            android:targetClass="io.github.cst1.remindr.MainActivity">
+            <extra android:name="request" android:value="voice" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="energy" android:enabled="true" android:icon="@drawable/ic_shortcut_bolt"
+        android:shortcutShortLabel="@string/shortcut_energy" android:shortcutLongLabel="@string/shortcut_energy">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="io.github.cst1.remindr"
+            android:targetClass="io.github.cst1.remindr.MainActivity">
+            <extra android:name="request" android:value="energy" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="plan" android:enabled="true" android:icon="@drawable/ic_shortcut_plan"
+        android:shortcutShortLabel="@string/shortcut_plan" android:shortcutLongLabel="@string/shortcut_plan">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="io.github.cst1.remindr"
+            android:targetClass="io.github.cst1.remindr.MainActivity">
+            <extra android:name="tab" android:value="plan" />
+        </intent>
+    </shortcut>
+</shortcuts>

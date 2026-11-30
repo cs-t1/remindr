@@ -44,6 +44,10 @@ data class PlanContext(
     val recentSleep: List<Sleep>,
     val commute: Commute,
     val userNote: String,
+    val calendars: List<String> = emptyList(),
+    val warnings: List<String> = emptyList(),
+    val overrun: Double = 1.0,
+    val habits: List<String> = emptyList(),
 ) {
     fun render(): String = buildString {
         val ts = DateTimeFormatter.ofPattern("EEE yyyy-MM-dd HH:mm", Locale.ROOT)
@@ -63,6 +67,10 @@ data class PlanContext(
             appendLine("Previous ${recentSleep.size} nights: average ${f(avg)} h, typical bedtime ${ScheduleStats.clock(typicalBed)}")
             appendLine("Night before last: ${recentSleep.getOrNull(1)?.let { "${f(it.hours)} h, bed ${it.start.format(ts)}" } ?: "unknown"}")
         }
+        if (calendars.isNotEmpty()) appendLine("Calendars you can write to: ${calendars.joinToString()}")
+        if (habits.isNotEmpty()) appendLine("Habits this week: ${habits.joinToString("; ")}")
+        if (overrun > 1.15) appendLine("Tasks usually take %.1fx the planned time: pad durations accordingly".format(Locale.ROOT, overrun))
+        if (warnings.isNotEmpty()) appendLine("Heads-up for today: ${warnings.joinToString("; ")}")
         appendLine("Commute: home='${commute.home.ifBlank { "unknown" }}', work='${commute.work.ifBlank { "unknown" }}', usual ${commute.defaultMinutes} min by ${commute.mode}")
         appendLine("Events (id | start | end | title | location | energy | movable):")
         events.forEach {
@@ -76,7 +84,7 @@ data class PlanContext(
     }
 }
 
-enum class ProposalKind { SCHEDULE_TODO, MOVE_EVENT, ADD_BLOCK, BEDTIME }
+enum class ProposalKind { SCHEDULE_TODO, MOVE_EVENT, ADD_BLOCK, BEDTIME, WAKE }
 
 data class Proposal(
     val kind: ProposalKind,
@@ -86,6 +94,7 @@ data class Proposal(
     val end: LocalDateTime?,
     val reason: String,
     val blockType: String? = null,
+    val calendar: String? = null,
 )
 
 data class DayAdvice(val summary: String, val proposals: List<Proposal>)
@@ -103,6 +112,7 @@ object PlanRules {
                 ProposalKind.MOVE_EVENT -> events[p.refId]?.movable == true && p.start != null && p.start.isAfter(ctx.now)
                 ProposalKind.ADD_BLOCK -> p.start != null && p.end != null && p.end.isAfter(p.start) && p.end.isAfter(ctx.now)
                 ProposalKind.BEDTIME -> p.start != null
+                ProposalKind.WAKE -> p.start != null && p.start.isAfter(ctx.now)
             }
         }
         return advice.copy(proposals = kept)

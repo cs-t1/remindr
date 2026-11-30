@@ -39,6 +39,9 @@ object Channels {
     const val NEXT_UP = "next_up"
     const val CHECK_IN = "check_in"
     const val TRANSITIONS = "transitions"
+    const val BRIEF = "brief"
+    const val FOCUS = "focus"
+    const val COMMUTE = "commute"
 
     fun create(context: Context) {
         val nm = context.getSystemService<NotificationManager>() ?: return
@@ -54,6 +57,16 @@ object Channels {
                 NotificationChannel(CHECK_IN, "Energy check-ins", NotificationManager.IMPORTANCE_DEFAULT).apply {
                     description = "Quick nudges to log your energy"
                 },
+                NotificationChannel(FOCUS, "Focus", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                    description = "Live progress of a focus session"
+                    setSound(null, null)
+                },
+                NotificationChannel(COMMUTE, "Leave now", NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "Live countdown to when you need to leave"
+                },
+                NotificationChannel(BRIEF, "Morning brief", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                    description = "Your day at a glance, with heads-ups"
+                },
                 NotificationChannel(TRANSITIONS, "Transitions", NotificationManager.IMPORTANCE_HIGH).apply {
                     description = "Time to wrap up and move to the next activity"
                 },
@@ -68,6 +81,12 @@ object Actions {
     const val REMINDER_SNOOZE = "remindr.REMINDER_SNOOZE"
     const val NEXT_UP = "remindr.NEXT_UP"
     const val TRANSITION = "remindr.TRANSITION"
+    const val MORNING_BRIEF = "remindr.MORNING_BRIEF"
+    const val AMNESTY = "remindr.AMNESTY"
+    const val FOCUS_END = "remindr.FOCUS_END"
+    const val FOCUS_DONE = "remindr.FOCUS_DONE"
+    const val FOCUS_EXTEND = "remindr.FOCUS_EXTEND"
+    const val FOCUS_STOP = "remindr.FOCUS_STOP"
     const val CHECK_IN_NUDGE = "remindr.CHECK_IN_NUDGE"
     const val CHECK_IN_LOG = "remindr.CHECK_IN_LOG"
     const val EXTRA_ID = "id"
@@ -118,6 +137,23 @@ class Scheduler(private val context: Context) {
         if (at == null) alarms.cancel(pi) else exact(at.toEpochMilli(), pi)
     }
 
+    fun scheduleMorningBrief(enabled: Boolean) {
+        val pi = pending(Actions.MORNING_BRIEF, MORNING_CODE)
+        if (!enabled) {
+            alarms.cancel(pi)
+            return
+        }
+        var next = LocalDate.now().atTime(7, 30)
+        if (!next.isAfter(LocalDateTime.now())) next = next.plusDays(1)
+        alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next.atZone(zone).toInstant().toEpochMilli(), pi)
+    }
+
+    fun scheduleAmnesty() {
+        var next = LocalDate.now().with(java.time.temporal.TemporalAdjusters.nextOrSame(java.time.DayOfWeek.SUNDAY)).atTime(18, 0)
+        if (!next.isAfter(LocalDateTime.now())) next = next.plusWeeks(1)
+        alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next.atZone(zone).toInstant().toEpochMilli(), pending(Actions.AMNESTY, AMNESTY_CODE))
+    }
+
     fun scheduleCheckIns(enabled: Boolean) {
         CHECK_IN_HOURS.forEachIndexed { i, hour ->
             val pi = pending(Actions.CHECK_IN_NUDGE, CHECK_IN_CODE + i)
@@ -136,6 +172,9 @@ class Scheduler(private val context: Context) {
         const val NEXT_UP_CODE = 900_001
         const val CHECK_IN_CODE = 900_100
         const val TRANSITION_CODE = 900_002
+        const val MORNING_CODE = 900_003
+        const val FOCUS_CODE = 900_004
+        const val AMNESTY_CODE = 900_005
         val CHECK_IN_HOURS = listOf(10, 14, 18)
     }
 }
@@ -168,6 +207,20 @@ class AlarmReceiver : BroadcastReceiver() {
             }
             Actions.NEXT_UP -> c.nextUp.refresh()
             Actions.TRANSITION -> c.nextUp.refresh(fireTransition = true)
+            Actions.AMNESTY -> {
+                val stale = c.reminders.staleBefore(System.currentTimeMillis() - Duration.ofDays(io.github.cst1.remindr.ui.sheets.STALE_DAYS).toMillis())
+                if (stale.isNotEmpty()) Notifications.amnesty(app, stale.size)
+                c.scheduler.scheduleAmnesty()
+            }
+            Actions.FOCUS_END -> c.focus.onEnd()
+            Actions.FOCUS_DONE -> c.focus.finish(completed = true)
+            Actions.FOCUS_STOP -> c.focus.finish(completed = false)
+            Actions.FOCUS_EXTEND -> c.focus.extend(intent.getIntExtra(Actions.EXTRA_MINUTES, 10))
+            Actions.MORNING_BRIEF -> {
+                runCatching { c.advisor.refreshTravel() }
+                Notifications.brief(app, c.morningBrief())
+                c.scheduler.scheduleMorningBrief(c.settings.current().morningBrief)
+            }
             Actions.CHECK_IN_NUDGE -> {
                 Notifications.checkIn(app)
                 c.scheduler.scheduleCheckIns(c.settings.current().checkInNudges)
@@ -190,6 +243,9 @@ object Notifications {
     const val NEXT_UP_ID = 1
     const val CHECK_IN_ID = 2
     const val TRANSITION_ID = 3
+    const val BRIEF_ID = 4
+    const val FOCUS_ID = 5
+    const val COMMUTE_ID = 6
 
     private fun openApp(context: Context): PendingIntent = PendingIntent.getActivity(
         context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
@@ -276,6 +332,81 @@ object Notifications {
     }
 
     fun clearNextUp(context: Context) = NotificationManagerCompat.from(context).cancel(NEXT_UP_ID)
+
+    fun commute(context: Context, t: Transition, now: java.time.LocalDateTime) {
+        if (!canPost(context)) return
+        val leaveBy = t.leaveBy ?: return
+        val zone = ZoneId.systemDefault()
+        val time = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
+        val waitStart = leaveBy.minusMinutes(NextUpController.COMMUTE_LEAD_MINUTES)
+        val total = Duration.between(waitStart, t.to.start).toMinutes().coerceAtLeast(1)
+        val done = Duration.between(waitStart, now).toMinutes().coerceIn(0, total)
+        val waitShare = (NextUpController.COMMUTE_LEAD_MINUTES * 1000 / total).toInt()
+        val leaving = !now.isBefore(leaveBy)
+        val minsToLeave = Duration.between(now, leaveBy).toMinutes().coerceAtLeast(0)
+        val style = NotificationCompat.ProgressStyle()
+            .setStyledByProgress(true)
+            .setProgress((done * 1000 / total).toInt())
+            .setProgressSegments(
+                listOf(
+                    NotificationCompat.ProgressStyle.Segment(waitShare.coerceIn(1, 999)),
+                    NotificationCompat.ProgressStyle.Segment((1000 - waitShare).coerceIn(1, 999)),
+                ),
+            )
+        val n = NotificationCompat.Builder(context, Channels.COMMUTE)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(if (leaving) "Leave now for ${t.to.title}" else "Leave in $minsToLeave min for ${t.to.title}")
+            .setContentText(listOfNotNull("${t.travelMinutes} min", t.to.location, "arrive ${t.to.start.format(time)}").joinToString(" · "))
+            .setOngoing(true)
+            .setOnlyAlertOnce(!leaving)
+            .setCategory(NotificationCompat.CATEGORY_NAVIGATION)
+            .setContentIntent(openApp(context))
+            .setStyle(style)
+            .setRequestPromotedOngoing(true)
+            .setShortCriticalText(if (leaving) "Go" else "${minsToLeave}m")
+            .setWhen((if (leaving) t.to.start else leaveBy).atZone(zone).toInstant().toEpochMilli())
+            .setUsesChronometer(true)
+            .setChronometerCountDown(true)
+            .build()
+        runCatching { NotificationManagerCompat.from(context).notify(COMMUTE_ID, n) }
+    }
+
+    fun clearCommute(context: Context) = NotificationManagerCompat.from(context).cancel(COMMUTE_ID)
+
+    fun amnesty(context: Context, count: Int) {
+        if (!canPost(context)) return
+        val open = PendingIntent.getActivity(
+            context, 8,
+            Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_REQUEST, MainActivity.REQUEST_AMNESTY),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val n = NotificationCompat.Builder(context, Channels.BRIEF)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("$count stale to-do${if (count == 1) "" else "s"}")
+            .setContentText("Two minutes to sweep them and start the week lighter")
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        runCatching { NotificationManagerCompat.from(context).notify(9, n) }
+    }
+
+    fun brief(context: Context, brief: Pair<String, String>) {
+        if (!canPost(context)) return
+        val open = PendingIntent.getActivity(
+            context, 5,
+            Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, "plan"),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val n = NotificationCompat.Builder(context, Channels.BRIEF)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(brief.first)
+            .setContentText(brief.second.lineSequence().firstOrNull().orEmpty())
+            .setStyle(NotificationCompat.BigTextStyle().bigText(brief.second))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        runCatching { NotificationManagerCompat.from(context).notify(BRIEF_ID, n) }
+    }
 
     fun transition(context: Context, t: Transition) {
         if (!canPost(context)) return
@@ -371,10 +502,32 @@ class NextUpController(
         }
         val upcoming = TransitionPlanner.next(activities, nowLocal.plusMinutes(1), settings.transitionLeadMinutes, settings.commute)
         container.scheduler.scheduleTransition(upcoming?.at?.atZone(zone)?.toInstant())
+
+        val sorted = activities.sortedBy { it.start }
+        val trip = sorted.filter { it.start.isAfter(nowLocal) && Duration.between(nowLocal, it.start).toHours() < 12 }
+            .firstNotNullOfOrNull { to ->
+                val from = sorted.lastOrNull { it.key != to.key && it.end <= to.start.plusMinutes(1) && !it.start.isAfter(to.start) }
+                val travel = TransitionPlanner.travelBetween(from, to, settings.commute)
+                if (travel > 0) to.start.minusMinutes(travel.toLong()).let { Transition(it, from, to, it, travel) } else null
+            }
+        val leaveBy = trip?.leaveBy
+        if (trip != null && leaveBy != null && !nowLocal.isBefore(leaveBy.minusMinutes(COMMUTE_LEAD_MINUTES)) && nowLocal.isBefore(trip.to.start)) {
+            Notifications.commute(context, trip, nowLocal)
+        } else {
+            Notifications.clearCommute(context)
+        }
+        if (trip != null && leaveBy != null) {
+            listOf(leaveBy.minusMinutes(COMMUTE_LEAD_MINUTES), leaveBy, trip.to.start)
+                .map { it.atZone(zone).toInstant() }
+                .filter { it.isAfter(now) }
+                .minOrNull()
+                ?.let { container.scheduler.scheduleNextUp(it) }
+        }
     }
 
     companion object {
         const val LEAD_MINUTES = 15L
+        const val COMMUTE_LEAD_MINUTES = 15L
         const val TICK_MINUTES = 5L
     }
 }

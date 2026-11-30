@@ -69,6 +69,7 @@ data class InsightsState(
     val narrative: String? = null,
     val answer: String? = null,
     val aiAvailable: Boolean = false,
+    val reality: io.github.cst1.remindr.domain.RealityStats? = null,
 )
 
 class InsightsViewModel(private val c: AppContainer) : ViewModel() {
@@ -79,7 +80,7 @@ class InsightsViewModel(private val c: AppContainer) : ViewModel() {
         viewModelScope.launch {
             val ai = c.settings.current().aiProvider != AiProvider.OFF
             _state.update { it.copy(aiAvailable = ai) }
-            _state.update { it.copy(stats = c.advisor.stats(categorize = false), loading = false) }
+            _state.update { it.copy(stats = c.advisor.stats(categorize = false), reality = c.advisor.reality(), loading = false) }
         }
     }
 
@@ -137,6 +138,27 @@ fun InsightsScreen() {
                 Text("When you're booked", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.height(8.dp))
                 Heatmap(st)
+            }
+        }
+        s.reality?.takeIf { it.sessions > 0 || it.onTimeRate != null }?.let { r ->
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Tile {
+                    Text("Plan vs reality", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(6.dp))
+                    if (r.sessions >= 3) {
+                        Text(
+                            when {
+                                r.overrun > 1.15 -> "Focus sessions run %.1f× what you plan, so slots are padded to match".format(r.overrun)
+                                r.overrun < 0.85 -> "You finish in about %.0f%% of the planned time".format(r.overrun * 100)
+                                else -> "Your estimates are on point"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        r.byEnergy.forEach { (e, f) -> Text("${e.emoji} ${e.label}-energy tasks: %.1f×".format(f), style = MaterialTheme.typography.bodySmall) }
+                    }
+                    if (r.sessions > 0) Text("${r.sessions} focus sessions · %.0f%% finished".format(r.completionRate * 100), style = MaterialTheme.typography.bodySmall)
+                    r.onTimeRate?.let { Text("%.0f%% of reminders done within an hour of their time".format(it * 100), style = MaterialTheme.typography.bodySmall) }
+                }
             }
         }
         item(span = { GridItemSpan(maxLineSpan) }) {

@@ -4,14 +4,21 @@ A calendar, notes and reminders app for Android 16, loosely inspired by Fantasti
 
 - **Today** — bento tiles: energy now, last night's sleep, next up, plan advisor, today's list. Two panes on wide or square screens; dense layout on small ones.
 - **Agenda** — soft cards tinted with each event's own calendar color, day pills, 60 days ahead.
-- **Plan** — chat with Hermes about today; proposals come back as cards you apply: slot a to-do, move a movable event, add a commute/break/focus block, a bedtime.
+- **Plan** — chat with Hermes about today; proposals come back as cards you apply: slot a to-do, move a movable event, add a commute/break/focus block, a bedtime, a wake-up alarm. When Hermes needs permission or a clarification mid-run, it shows up as a card you answer. "Sync tasks" mirrors your Hermes kanban board as to-dos (tag a to-do #hermes to send it the other way). Hermes picks the calendar for each event.
 - **Notes** — standalone or attached to an event or reminder; list-detail on wide screens.
 - **Insights** — weekday × hour heatmap, typical day, AI-categorised "how often do I do X", a written analysis, and questions about your schedule.
 - **Quick add** — `Lunch with Sam friday 1pm at Café Flore !low`, `remind me to call mom in 2 hours`, `Gym every tuesday 7pm #health`, `note: trip ideas`. Parsed on-device; ✨ re-parses through Hermes.
-- **Notifications** — reminders with Done/Snooze, an Android 16 Live Update counting down to and through your next event, transition nudges ("wrap up X → Y at 13:00 · leave by 12:35"), energy check-ins.
+- **Focus mode** — one task full screen with a countdown ring and what's next; a Live Update while it runs, and an overrun nudge.
+- **Plan vs reality** — focus sessions record how long things really take; slots and spread sessions are padded to match, and Insights shows the ratio.
+- **Break it down / spread / sweep** — Hermes splits a to-do into tiny steps (step one gets scheduled); "Spread before the due date" places work sessions in matching-energy slots; stale to-dos get a weekly amnesty sweep.
+- **Habits** — "Gym 3× a week": remindr finds the slots each week, one a day at most.
+- **Coffee and pills** — ☕ / ⚡ IR / ⏳ XR buttons log to a calendar you choose (same type within 15 minutes groups into one event: "2 XR pills") and shape the day's energy curve.
+- **Wake-up alarms** — events in a calendar named Alarms, or titled "Wake up…" / "⏰…", ring as real alarms over the lock screen, with your morning brief. Hermes can propose one.
+- **Notifications** — reminders with Done/Snooze, Android 16 Live Updates for your next event, your commute ("leave in 9 min") and focus, transition nudges ("wrap up X → Y at 13:00 · leave by 12:35"), a 7:30 morning brief with heads-ups (overbooked, no lunch, back-to-back), energy check-ins.
+- **Capture anywhere** — Quick Settings tiles (Quick add, Log energy), app shortcuts, voice input, the share sheet.
 - **Widget** — Glance agenda widget (next up in small sizes, list and week strip in larger ones) with generated previews.
 
-Events live in the Android Calendar Provider, so Google accounts and CalDAV (via DAVx⁵) sync them everywhere. Energy tags travel with each event as an extended property and a `[energy: high]` line at the top of its description.
+Events live in the Android Calendar Provider, so Google accounts and CalDAV (via DAVx⁵) sync them everywhere. Energy tags travel with each event as an `[energy: high]` line at the top of its description, so every synced client sees them.
 
 ## Build
 
@@ -36,6 +43,6 @@ Each message to Hermes starts with a `[remindr context]` block (events with ids 
 
 ## Layout
 
-- `core/` — plain Kotlin/JVM: quick-add parser, energy model, insights, transition planner, plan context. Shared with the desktop companion.
+- `core/` — plain Kotlin/JVM: quick-add parser, energy and intake model, insights, day checks, transition planner, session spreading, plan vs reality, wake rules, plan context. Shared with the desktop companion.
 - `app/` — the Android app (Compose, Material 3 Expressive, Room, Glance, Health Connect, the OpenAI Java SDK for Hermes' OpenAI-compatible API).
 - `flake.nix` — JDK 17, Android SDK and the emulator.

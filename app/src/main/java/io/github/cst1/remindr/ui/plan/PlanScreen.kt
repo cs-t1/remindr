@@ -73,12 +73,20 @@ fun PlanScreen() {
 
     Scaffold(
         topBar = {
-            TopAppBar(title = {
-                Column {
-                    Text("Plan", fontWeight = FontWeight.Medium)
-                    Text(s.backendLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            })
+            TopAppBar(
+                title = {
+                    Column {
+                        Text("Plan", fontWeight = FontWeight.Medium)
+                        Text(s.backendLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                },
+                actions = {
+                    if (s.backendShort == "Hermes") {
+                        TextButton(onClick = vm::refreshTravel, enabled = !s.busy && s.ready) { Text("Travel") }
+                        TextButton(onClick = vm::syncTasks, enabled = !s.busy && s.ready) { Text("Sync tasks") }
+                    }
+                },
+            )
         },
         bottomBar = {
             Column(Modifier.imePadding().padding(horizontal = 16.dp, vertical = 10.dp)) {
@@ -136,6 +144,17 @@ fun PlanScreen() {
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             items(s.messages, key = { it.id }) { m -> MessageRow(m, onApply = { vm.apply(m.id, it) }) }
+            if (s.busy) item(key = "working") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(shape = RoundedCornerShape(22.dp, 22.dp, 22.dp, 6.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest) {
+                        Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            LoadingIndicator(Modifier.size(24.dp))
+                            Text("  ${s.backendShort} · ${s.status ?: "thinking"}", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    s.control?.let { ctl -> ControlCard(ctl, vm::answer) }
+                }
+            }
         }
     }
 }
@@ -159,12 +178,36 @@ private fun MessageRow(m: ChatMessage, onApply: (Int) -> Unit) {
 }
 
 @Composable
+private fun ControlCard(ctl: io.github.cst1.remindr.ai.RunControl, answer: (String?, String?) -> Unit) {
+    var reply by remember { mutableStateOf("") }
+    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.tertiaryContainer, contentColor = MaterialTheme.colorScheme.onTertiaryContainer, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(if (ctl.kind == "clarify") "Hermes asks" else "Hermes wants to", style = MaterialTheme.typography.labelLarge)
+            Text(ctl.text, style = MaterialTheme.typography.bodyMedium)
+            if (ctl.kind == "clarify") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextField(reply, { reply = it }, Modifier.weight(1f), placeholder = { Text("Your answer") }, shape = RoundedCornerShape(20.dp),
+                        colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent))
+                    TextButton(onClick = { answer(null, reply) }, enabled = reply.isNotBlank()) { Text("Send") }
+                }
+            } else {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(onClick = { answer("once", null) }) { Text("Allow once") }
+                    TextButton(onClick = { answer("session", null) }) { Text("This session") }
+                    TextButton(onClick = { answer("deny", null) }) { Text("Deny") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ProposalCard(p: Proposal, applied: Boolean, onApply: () -> Unit) {
     val (container, content) = when (p.kind) {
         ProposalKind.SCHEDULE_TODO -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
         ProposalKind.MOVE_EVENT -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
         ProposalKind.ADD_BLOCK -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
-        ProposalKind.BEDTIME -> MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurface
+        ProposalKind.BEDTIME, ProposalKind.WAKE -> MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurface
     }
     Surface(shape = MaterialTheme.shapes.medium, color = container, contentColor = content, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -174,11 +217,12 @@ private fun ProposalCard(p: Proposal, applied: Boolean, onApply: () -> Unit) {
                     ProposalKind.MOVE_EVENT -> "Move"
                     ProposalKind.ADD_BLOCK -> "Add"
                     ProposalKind.BEDTIME -> "Bedtime"
+                    ProposalKind.WAKE -> "Wake-up alarm"
                 }
                 Text("$verb · ${p.title}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
                 p.start?.let {
                     Text(
-                        if (p.kind == ProposalKind.BEDTIME) it.format(timeFormat) else describe(it, p.end, false),
+                        if (p.kind == ProposalKind.BEDTIME || p.kind == ProposalKind.WAKE) describe(it, null, false) else describe(it, p.end, false),
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }

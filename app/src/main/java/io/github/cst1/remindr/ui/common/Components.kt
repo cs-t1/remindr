@@ -26,6 +26,8 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material.icons.rounded.Notes
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Schedule
@@ -124,7 +126,61 @@ fun EnergyPicker(selected: Energy?, onSelect: (Energy?) -> Unit, modifier: Modif
                     else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
                 },
             ) {
-                Text(e?.let { "${it.emoji} ${it.label}" } ?: "None", maxLines = 1)
+                Text(e?.let { "${it.emoji} ${if (it == Energy.MEDIUM) "Med" else it.label}" } ?: "None", maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+fun ChoiceRow(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
+        options.forEachIndexed { i, label ->
+            ToggleButton(
+                checked = i == selected,
+                onCheckedChange = { onSelect(i) },
+                modifier = Modifier.weight(1f),
+                shapes = when (i) {
+                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                    options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                },
+            ) { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+    }
+}
+
+@Composable
+fun IntakeButtons(counts: Map<io.github.cst1.remindr.domain.Intake, Int>, onTake: (io.github.cst1.remindr.domain.Intake) -> Unit, modifier: Modifier = Modifier) {
+    val dark = androidx.compose.foundation.isSystemInDarkTheme()
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        io.github.cst1.remindr.domain.Intake.entries.forEach { kind ->
+            val (bg, fg) = when (kind) {
+                io.github.cst1.remindr.domain.Intake.COFFEE -> if (dark) Color(0xFF4A3424) to Color(0xFFF3D9C4) else Color(0xFFF6E3D3) to Color(0xFF5A3A22)
+                io.github.cst1.remindr.domain.Intake.IR -> if (dark) Color(0xFF4A3A10) to Color(0xFFFFE08A) else Color(0xFFFFF0C2) to Color(0xFF6B4D00)
+                io.github.cst1.remindr.domain.Intake.XR -> if (dark) Color(0xFF2E2A55) to Color(0xFFDCD6FF) else Color(0xFFE9E5FF) to Color(0xFF3A2F8A)
+            }
+            Surface(
+                onClick = { onTake(kind) },
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(22.dp),
+                color = bg,
+                contentColor = fg,
+            ) {
+                Column(Modifier.padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(kind.emoji, style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        when (kind) {
+                            io.github.cst1.remindr.domain.Intake.COFFEE -> "Coffee"
+                            io.github.cst1.remindr.domain.Intake.IR -> "IR pill"
+                            io.github.cst1.remindr.domain.Intake.XR -> "XR pill"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    val n = counts[kind] ?: 0
+                    Text(if (n == 0) "+1" else "×$n today", style = MaterialTheme.typography.labelSmall)
+                }
             }
         }
     }
@@ -211,6 +267,8 @@ fun QuickAddBar(
     onSubmit: () -> Unit,
     onAi: () -> Unit,
     modifier: Modifier = Modifier,
+    onVoice: (() -> Unit)? = null,
+    focusRequester: androidx.compose.ui.focus.FocusRequester? = null,
 ) {
     Column(modifier.fillMaxWidth()) {
         if (preview != null && text.isNotBlank()) {
@@ -220,8 +278,9 @@ fun QuickAddBar(
             TextField(
                 value = text,
                 onValueChange = onText,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).then(focusRequester?.let { Modifier.focusRequester(it) } ?: Modifier),
                 placeholder = { Text("Lunch with Sam fri 1pm…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                leadingIcon = onVoice?.let { v -> { IconButton(onClick = v) { Icon(Icons.Rounded.Mic, contentDescription = "Speak") } } },
                 singleLine = true,
                 shape = RoundedCornerShape(28.dp),
                 colors = TextFieldDefaults.colors(

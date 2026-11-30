@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -98,7 +99,7 @@ fun AgendaScreen(sharedText: String?) {
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
     LaunchedEffect(sharedText) { sharedText?.let(vm.quickAdd::onText) }
 
-    QuickAddScaffold(vm.quickAdd, snackbar) { padding ->
+    QuickAddScaffold(vm.quickAdd, snackbar, null) { padding ->
         AgendaList(vm, Modifier.fillMaxSize().padding(padding), onOpen = { openItem = it }, header = true)
     }
     openItem?.let { ItemSheet(it, onDismiss = { openItem = null; vm.refresh() }) }
@@ -153,13 +154,36 @@ fun AgendaList(vm: AgendaViewModel, modifier: Modifier = Modifier, onOpen: (Agen
                         Text("Nothing planned", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp))
                     }
                 }
+                var lastEnd: java.time.LocalDateTime? = null
                 day.items.forEach { item ->
+                    val ev = item as? AgendaItem.Event
+                    if (ev != null && !ev.allDay) {
+                        val le = lastEnd
+                        if (le != null && ev.start.toLocalDate() == day.date) {
+                            val gap = java.time.Duration.between(le, ev.start).toMinutes()
+                            if (gap >= 20) item(key = "gap${day.date}-${item.key}") { GapRow(gap) }
+                        }
+                        if (le == null || ev.end.isAfter(le)) lastEnd = ev.end
+                    }
                     item(key = "${day.date}-${item.key}") {
                         SoftCard(item, onClick = { onOpen(item) }, onToggle = (item as? AgendaItem.Reminder)?.let { r -> { vm.toggle(r) } })
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun GapRow(minutes: Long) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Surface(Modifier.weight(1f).height(1.dp), color = MaterialTheme.colorScheme.outlineVariant) {}
+        Text(
+            "  ${io.github.cst1.remindr.ui.today.hm(minutes)} free  ",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Surface(Modifier.weight(1f).height(1.dp), color = MaterialTheme.colorScheme.outlineVariant) {}
     }
 }
 

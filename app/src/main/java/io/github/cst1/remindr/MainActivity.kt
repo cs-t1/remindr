@@ -47,6 +47,7 @@ import io.github.cst1.remindr.ui.today.TodayScreen
 class MainActivity : ComponentActivity() {
     private var shared by mutableStateOf<String?>(null)
     private var startTab by mutableStateOf<String?>(null)
+    private var request by mutableStateOf<Pair<String, Long>?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -54,7 +55,7 @@ class MainActivity : ComponentActivity() {
         handle(intent)
         setContent {
             RemindrTheme {
-                Root(shared, startTab)
+                Root(shared, startTab, request)
             }
         }
     }
@@ -68,12 +69,24 @@ class MainActivity : ComponentActivity() {
         intent ?: return
         if (intent.action == Intent.ACTION_SEND) shared = intent.getStringExtra(Intent.EXTRA_TEXT)
         intent.getStringExtra(EXTRA_TAB)?.let { startTab = it }
-        if (intent.getBooleanExtra(EXTRA_QUICK_ADD, false)) startTab = Tab.Today.route
+        val req = intent.getStringExtra(EXTRA_REQUEST) ?: if (intent.getBooleanExtra(EXTRA_QUICK_ADD, false)) REQUEST_QUICK_ADD else null
+        if (req != null) {
+            startTab = Tab.Today.route
+            request = req to System.nanoTime()
+            intent.removeExtra(EXTRA_REQUEST)
+            intent.removeExtra(EXTRA_QUICK_ADD)
+        }
     }
 
     companion object {
         const val EXTRA_QUICK_ADD = "quick_add"
         const val EXTRA_TAB = "tab"
+        const val EXTRA_REQUEST = "request"
+        const val REQUEST_QUICK_ADD = "quick_add"
+        const val REQUEST_VOICE = "voice"
+        const val REQUEST_ENERGY = "energy"
+        const val REQUEST_FOCUS = "focus"
+        const val REQUEST_AMNESTY = "amnesty"
     }
 }
 
@@ -86,7 +99,7 @@ enum class Tab(val route: String, val label: String, val icon: ImageVector) {
 }
 
 @Composable
-private fun Root(shared: String?, startTab: String?) {
+private fun Root(shared: String?, startTab: String?, request: Pair<String, Long>?) {
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
     val context = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(Unit) {
@@ -105,12 +118,19 @@ private fun Root(shared: String?, startTab: String?) {
     val nav = rememberNavController()
     var tab by rememberSaveable { mutableStateOf(Tab.Today.route) }
     var settings by rememberSaveable { mutableStateOf(false) }
+    var focusOpen by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(request) { if (request?.first == MainActivity.REQUEST_FOCUS) focusOpen = true }
     LaunchedEffect(startTab) { startTab?.let { tab = it; nav.navigate(it) { launchSingleTop = true } } }
 
     val type = if (dense) NavigationSuiteType.ShortNavigationBarCompact
     else NavigationSuiteScaffoldDefaults.navigationSuiteType(adaptive)
 
-    CompositionLocalProvider(LocalDense provides Density(dense)) {
+    CompositionLocalProvider(LocalDense provides Density(dense), io.github.cst1.remindr.ui.focus.LocalOpenFocus provides { focusOpen = true }) {
+        if (focusOpen) {
+            androidx.activity.compose.BackHandler { focusOpen = false }
+            io.github.cst1.remindr.ui.focus.FocusScreen(onMinimize = { focusOpen = false })
+            return@CompositionLocalProvider
+        }
         if (settings) {
             androidx.activity.compose.BackHandler { settings = false }
             SettingsScreen(onBack = { settings = false })
@@ -142,7 +162,7 @@ private fun Root(shared: String?, startTab: String?) {
                     TodayScreen(
                         onOpenSettings = { settings = true },
                         onOpenPlan = { tab = Tab.Plan.route; nav.navigate(Tab.Plan.route) { launchSingleTop = true } },
-                        focusQuickAdd = startTab == Tab.Today.route,
+                        request = request,
                         sharedText = shared,
                     )
                 }
