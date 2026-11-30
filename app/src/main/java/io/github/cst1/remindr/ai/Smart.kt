@@ -140,10 +140,13 @@ class OpenAiCompatibleModel(baseUrl: String, apiKey: String?, private val model:
 }
 
 class SmartService(private val secrets: SecretStore) {
-    fun hermes(settings: AppSettings): HermesClient? {
-        val url = normalizeBaseUrl(settings.hermesUrl, requireV1 = true) ?: return null
-        val key = secrets.get(SecretStore.HERMES_KEY) ?: return null
-        return runCatching { HermesClient(url, key, settings.hermesConversation) }.getOrNull()
+    fun hermes(settings: AppSettings): Result<HermesClient> {
+        val url = normalizeBaseUrl(settings.hermesUrl, requireV1 = true)
+            ?: return Result.failure(IllegalStateException("Hermes URL is empty or invalid in settings"))
+        val key = secrets.get(SecretStore.HERMES_KEY)
+            ?: return Result.failure(IllegalStateException("Hermes API key isn't saved in settings"))
+        return runCatching { HermesClient(url, key, settings.hermesConversation) }
+            .onFailure { android.util.Log.e("remindr", "Hermes client", it) }
     }
 
     private val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm")
@@ -323,4 +326,22 @@ fun normalizeBaseUrl(raw: String, requireV1: Boolean): String? {
     val uri = runCatching { java.net.URI(withScheme) }.getOrNull() ?: return null
     if (uri.host.isNullOrBlank() || uri.scheme?.lowercase() !in setOf("http", "https")) return null
     return if (requireV1 && !withScheme.endsWith("/v1")) "$withScheme/v1" else withScheme
+}
+
+fun explain(e: Throwable): String {
+    val chain = generateSequence(e) { it.cause }.take(8).toList()
+    chain.firstNotNullOfOrNull { it as? java.net.UnknownHostException }?.let {
+        val host = Regex("\"([^\"]+)\"").find(it.message.orEmpty())?.groupValues?.get(1) ?: "the host"
+        return "Can't resolve $host. Is NetBird connected?"
+    }
+    if (chain.any { it is java.net.ConnectException }) return "Can't connect. Is the Hermes API server running and the port open?"
+    if (chain.any { it is java.net.SocketTimeoutException }) return "Hermes took too long to answer."
+    chain.firstNotNullOfOrNull { it as? com.openai.errors.OpenAIServiceException }?.let {
+        return when (it.statusCode()) {
+            401, 403 -> "Hermes rejected the API key."
+            404 -> "No API at that URL. Does it end in /v1?"
+            else -> "Hermes answered HTTP ${it.statusCode()}."
+        }
+    }
+    return e.message ?: e.javaClass.simpleName
 }

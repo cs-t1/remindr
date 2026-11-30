@@ -75,7 +75,7 @@ class HermesClient(baseUrl: String, apiKey: String, private val conversation: St
     }
 
     companion object {
-        private val BLOCK = Regex("```remindr-plan\\s*(\\{.*?})\\s*```", RegexOption.DOT_MATCHES_ALL)
+        private val BLOCK = Regex("```remindr-plan\\s*(\\{.*?\\})\\s*```", RegexOption.DOT_MATCHES_ALL)
 
         val INSTRUCTIONS = """
             This conversation comes from remindr, my calendar, notes and reminders app. Each message starts with a fresh [remindr context] block: my events, open to-dos, energy curve and current energy, sleep, and commute. Treat it as the current truth about my schedule.

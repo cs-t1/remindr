@@ -267,7 +267,7 @@ class CalendarRepository(private val context: Context) {
 
 object EnergyMarker {
     const val PROPERTY = "remindr:energy"
-    private val regex = Regex("^\\[energy: (low|medium|high)]\\s*\\n?", setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE))
+    private val regex = Regex("^\\[energy: (low|medium|high)\\]\\s*\\n?", setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE))
 
     fun read(description: String?): Energy? = description?.let { regex.find(it) }?.groupValues?.get(1)?.let {
         when (it.lowercase()) {

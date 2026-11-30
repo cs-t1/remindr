@@ -53,7 +53,8 @@ class PlanViewModel(private val c: AppContainer) : ViewModel() {
         _state.update { it.copy(messages = it.messages + user, busy = true) }
         viewModelScope.launch {
             val reply = runCatching { ask(text.trim()) }.getOrElse {
-                ChatMessage(nextId++, false, "Couldn't reach your planner: ${it.message ?: it.javaClass.simpleName}", error = true)
+                android.util.Log.e("remindr", "Plan", it)
+                ChatMessage(nextId++, false, "Couldn't reach your planner: ${io.github.cst1.remindr.ai.explain(it)}", error = true)
             }
             _state.update { it.copy(messages = it.messages + reply, busy = false) }
         }
@@ -63,7 +64,7 @@ class PlanViewModel(private val c: AppContainer) : ViewModel() {
         val settings = c.settings.current()
         val ctx = c.advisor.context(text)
         if (settings.aiProvider == AiProvider.HERMES) {
-            val hermes = c.smart.hermes(settings) ?: error("Hermes URL or key missing in settings")
+            val hermes = c.smart.hermes(settings).getOrThrow()
             val r = hermes.send(text, ctx)
             return ChatMessage(nextId++, false, r.text.ifBlank { "Done." }, r.proposals, context = ctx)
         }
