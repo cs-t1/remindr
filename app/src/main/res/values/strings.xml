@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">remindr</string>
+    <string name="widget_agenda">Agenda</string>
+    <string name="widget_agenda_description">Today, your energy, and what\'s next</string>
+</resources>

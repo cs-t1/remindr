@@ -1,1 +1,41 @@
 # remindr
+
+A calendar, notes and reminders app for Android 16, loosely inspired by Fantastical, built around energy levels and a daily plan advisor. It is a front-end for [Hermes](https://hermes-agent.nousresearch.com/) when you have it, and works with Claude, OpenAI or any OpenAI-compatible server otherwise.
+
+- **Today** — bento tiles: energy now, last night's sleep, next up, plan advisor, today's list. Two panes on wide or square screens; dense layout on small ones.
+- **Agenda** — soft cards tinted with each event's own calendar color, day pills, 60 days ahead.
+- **Plan** — chat with Hermes (or your chosen model) about today; proposals come back as cards you apply: slot a to-do, move a movable event, add a commute/break/focus block, a bedtime.
+- **Notes** — standalone or attached to an event or reminder; list-detail on wide screens.
+- **Insights** — weekday × hour heatmap, typical day, AI-categorised "how often do I do X", a written analysis, and questions about your schedule.
+- **Quick add** — `Lunch with Sam friday 1pm at Café Flore !low`, `remind me to call mom in 2 hours`, `Gym every tuesday 7pm #health`, `note: trip ideas`. Parsed on-device; ✨ re-parses with your model.
+- **Notifications** — reminders with Done/Snooze, an Android 16 Live Update counting down to and through your next event, transition nudges ("wrap up X → Y at 13:00 · leave by 12:35"), energy check-ins.
+- **Widget** — Glance agenda widget (next up in small sizes, list and week strip in larger ones) with generated previews.
+
+Events live in the Android Calendar Provider, so Google accounts and CalDAV (via DAVx⁵) sync them everywhere. Energy tags travel with each event as an extended property and a `[energy: high]` line at the top of its description.
+
+## Build
+
+Everything comes from the flake; nothing is installed globally.
+
+```bash
+nix develop
+./gradlew :core:test :app:assembleDebug
+remindr-emulator          # creates and boots an Android 16 AVD
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+## Hermes
+
+remindr talks to the Hermes gateway's OpenAI-compatible API server (`/v1/responses` with a named `conversation`, so the planning thread persists and shares Hermes' memory with your other channels such as Signal).
+
+1. Enable the API server in Hermes and set `API_SERVER_KEY`.
+2. Make it reachable from the phone — it binds to `127.0.0.1:8642` by default. Over Tailscale: `tailscale serve --bg 8642`, then use `https://<machine>.<tailnet>.ts.net/v1`; or set `API_SERVER_HOST=0.0.0.0` on a trusted network.
+3. In remindr → Settings → Assistant, pick **Hermes**, paste the URL and the key.
+
+Each message to Hermes starts with a `[remindr context]` block (events with ids and a movable flag, open to-dos, energy curve, sleep, commute). Hermes answers in prose and may end with a fenced `remindr-plan` JSON block, which the app shows as applicable cards. The phone stays the only thing that writes to your calendars.
+
+## Layout
+
+- `core/` — plain Kotlin/JVM: quick-add parser, energy model, insights, transition planner, plan context. Shared with the desktop companion.
+- `app/` — the Android app (Compose, Material 3 Expressive, Room, Glance, Health Connect, the Anthropic and OpenAI Java SDKs).
+- `flake.nix` — JDK 17, Android SDK and the emulator.

@@ -1,0 +1,383 @@
+package io.github.cst1.remindr.notify
+
+import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.getSystemService
+import io.github.cst1.remindr.MainActivity
+import io.github.cst1.remindr.R
+import io.github.cst1.remindr.RemindrApp
+import io.github.cst1.remindr.data.calendar.CalendarEvent
+import io.github.cst1.remindr.data.db.CheckInEntity
+import io.github.cst1.remindr.data.db.ReminderEntity
+import io.github.cst1.remindr.domain.Activity
+import io.github.cst1.remindr.domain.Energy
+import io.github.cst1.remindr.domain.Transition
+import io.github.cst1.remindr.domain.TransitionPlanner
+import io.github.cst1.remindr.domain.Repeat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+
+object Channels {
+    const val REMINDERS = "reminders"
+    const val NEXT_UP = "next_up"
+    const val CHECK_IN = "check_in"
+    const val TRANSITIONS = "transitions"
+
+    fun create(context: Context) {
+        val nm = context.getSystemService<NotificationManager>() ?: return
+        nm.createNotificationChannels(
+            listOf(
+                NotificationChannel(REMINDERS, "Reminders", NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "Due reminders"
+                },
+                NotificationChannel(NEXT_UP, "Next up", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                    description = "Live countdown to your next event"
+                    setSound(null, null)
+                },
+                NotificationChannel(CHECK_IN, "Energy check-ins", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                    description = "Quick nudges to log your energy"
+                },
+                NotificationChannel(TRANSITIONS, "Transitions", NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "Time to wrap up and move to the next activity"
+                },
+            ),
+        )
+    }
+}
+
+object Actions {
+    const val REMINDER_FIRE = "remindr.REMINDER_FIRE"
+    const val REMINDER_DONE = "remindr.REMINDER_DONE"
+    const val REMINDER_SNOOZE = "remindr.REMINDER_SNOOZE"
+    const val NEXT_UP = "remindr.NEXT_UP"
+    const val TRANSITION = "remindr.TRANSITION"
+    const val CHECK_IN_NUDGE = "remindr.CHECK_IN_NUDGE"
+    const val CHECK_IN_LOG = "remindr.CHECK_IN_LOG"
+    const val EXTRA_ID = "id"
+    const val EXTRA_MINUTES = "minutes"
+    const val EXTRA_ENERGY = "energy"
+}
+
+class Scheduler(private val context: Context) {
+    private val alarms = context.getSystemService<AlarmManager>()!!
+    private val zone get() = ZoneId.systemDefault()
+
+    private fun pending(action: String, requestCode: Int, extras: Intent.() -> Unit = {}): PendingIntent =
+        PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            Intent(context, AlarmReceiver::class.java).setAction(action).apply(extras),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+    private fun exact(at: Long, pi: PendingIntent) {
+        if (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()) {
+            alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+        } else {
+            alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+        }
+    }
+
+    fun scheduleReminder(r: ReminderEntity) {
+        val pi = pending(Actions.REMINDER_FIRE, r.id.toInt()) { putExtra(Actions.EXTRA_ID, r.id) }
+        val due = r.dueAt
+        if (r.done || due == null || due <= System.currentTimeMillis()) {
+            alarms.cancel(pi)
+            return
+        }
+        exact(if (r.allDay) Instant.ofEpochMilli(due).atZone(zone).toLocalDate().atTime(9, 0).atZone(zone).toInstant().toEpochMilli() else due, pi)
+    }
+
+    fun cancelReminder(id: Long) {
+        alarms.cancel(pending(Actions.REMINDER_FIRE, id.toInt()) { putExtra(Actions.EXTRA_ID, id) })
+    }
+
+    fun scheduleNextUp(at: Instant) {
+        exact(at.toEpochMilli(), pending(Actions.NEXT_UP, NEXT_UP_CODE))
+    }
+
+    fun scheduleTransition(at: Instant?) {
+        val pi = pending(Actions.TRANSITION, TRANSITION_CODE)
+        if (at == null) alarms.cancel(pi) else exact(at.toEpochMilli(), pi)
+    }
+
+    fun scheduleCheckIns(enabled: Boolean) {
+        CHECK_IN_HOURS.forEachIndexed { i, hour ->
+            val pi = pending(Actions.CHECK_IN_NUDGE, CHECK_IN_CODE + i)
+            if (!enabled) {
+                alarms.cancel(pi)
+                return@forEachIndexed
+            }
+            val now = LocalDateTime.now()
+            var next = LocalDate.now().atTime(hour, 0)
+            if (!next.isAfter(now)) next = next.plusDays(1)
+            alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next.atZone(zone).toInstant().toEpochMilli(), pi)
+        }
+    }
+
+    companion object {
+        const val NEXT_UP_CODE = 900_001
+        const val CHECK_IN_CODE = 900_100
+        const val TRANSITION_CODE = 900_002
+        val CHECK_IN_HOURS = listOf(10, 14, 18)
+    }
+}
+
+class AlarmReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val app = context.applicationContext as RemindrApp
+        val pending = goAsync()
+        CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
+            try {
+                handle(app, intent)
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+
+    private suspend fun handle(app: RemindrApp, intent: Intent) {
+        val c = app.container
+        val id = intent.getLongExtra(Actions.EXTRA_ID, -1)
+        when (intent.action) {
+            Actions.REMINDER_FIRE -> c.reminders.get(id)?.takeIf { !it.done }?.let { Notifications.reminder(app, it) }
+            Actions.REMINDER_DONE -> {
+                c.actions.completeReminder(id)
+                NotificationManagerCompat.from(app).cancel(Notifications.reminderTag, id.toInt())
+            }
+            Actions.REMINDER_SNOOZE -> {
+                c.actions.snoozeReminder(id, intent.getIntExtra(Actions.EXTRA_MINUTES, 15))
+                NotificationManagerCompat.from(app).cancel(Notifications.reminderTag, id.toInt())
+            }
+            Actions.NEXT_UP -> c.nextUp.refresh()
+            Actions.TRANSITION -> c.nextUp.refresh(fireTransition = true)
+            Actions.CHECK_IN_NUDGE -> {
+                Notifications.checkIn(app)
+                c.scheduler.scheduleCheckIns(c.settings.current().checkInNudges)
+            }
+            Actions.CHECK_IN_LOG -> {
+                val energy = Energy.of(intent.getIntExtra(Actions.EXTRA_ENERGY, 2))
+                c.db.checkIns().insert(CheckInEntity(at = System.currentTimeMillis(), energy = energy.value))
+                NotificationManagerCompat.from(app).cancel(Notifications.CHECK_IN_ID)
+                c.refreshWidgets()
+            }
+            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED,
+            Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED,
+            AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED -> c.rescheduleAll()
+        }
+    }
+}
+
+object Notifications {
+    const val reminderTag = "reminder"
+    const val NEXT_UP_ID = 1
+    const val CHECK_IN_ID = 2
+    const val TRANSITION_ID = 3
+
+    private fun openApp(context: Context): PendingIntent = PendingIntent.getActivity(
+        context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    private fun action(context: Context, action: String, code: Int, extras: Intent.() -> Unit): PendingIntent =
+        PendingIntent.getBroadcast(
+            context, code,
+            Intent(context, AlarmReceiver::class.java).setAction(action).apply(extras),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+    private fun canPost(context: Context) = NotificationManagerCompat.from(context).areNotificationsEnabled()
+
+    fun reminder(context: Context, r: ReminderEntity) {
+        if (!canPost(context)) return
+        val code = r.id.toInt()
+        val n = NotificationCompat.Builder(context, Channels.REMINDERS)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(r.title)
+            .setContentText(listOfNotNull(Energy.ofOrNull(r.energy)?.let { "${it.emoji} ${it.label} energy" }, r.location).joinToString(" · ").ifEmpty { "Reminder" })
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(openApp(context))
+            .setAutoCancel(true)
+            .addAction(0, "Done", action(context, Actions.REMINDER_DONE, code * 4) { putExtra(Actions.EXTRA_ID, r.id) })
+            .addAction(0, "15 min", action(context, Actions.REMINDER_SNOOZE, code * 4 + 1) {
+                putExtra(Actions.EXTRA_ID, r.id); putExtra(Actions.EXTRA_MINUTES, 15)
+            })
+            .addAction(0, "1 hour", action(context, Actions.REMINDER_SNOOZE, code * 4 + 2) {
+                putExtra(Actions.EXTRA_ID, r.id); putExtra(Actions.EXTRA_MINUTES, 60)
+            })
+            .build()
+        runCatching { NotificationManagerCompat.from(context).notify(reminderTag, code, n) }
+    }
+
+    fun checkIn(context: Context) {
+        if (!canPost(context)) return
+        val b = NotificationCompat.Builder(context, Channels.CHECK_IN)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("How's your energy?")
+            .setContentText("One tap — it tunes your energy curve.")
+            .setContentIntent(openApp(context))
+            .setTimeoutAfter(Duration.ofHours(2).toMillis())
+            .setAutoCancel(true)
+        Energy.entries.forEach { e ->
+            b.addAction(0, "${e.emoji} ${e.label}", action(context, Actions.CHECK_IN_LOG, 800 + e.value) {
+                putExtra(Actions.EXTRA_ENERGY, e.value)
+            })
+        }
+        runCatching { NotificationManagerCompat.from(context).notify(CHECK_IN_ID, b.build()) }
+    }
+
+    fun nextUp(context: Context, event: CalendarEvent, now: Instant) {
+        if (!canPost(context)) return
+        val zone = ZoneId.systemDefault()
+        val time = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
+        val started = !now.isBefore(event.begin)
+        val totalMs = Duration.between(event.begin, event.end).toMillis().coerceAtLeast(1)
+        val progress = if (started) (Duration.between(event.begin, now).toMillis() * 1000 / totalMs).toInt().coerceIn(0, 1000) else 0
+        val minutesUntil = Duration.between(now, event.begin).toMinutes().coerceAtLeast(0)
+        val range = "${event.begin.atZone(zone).format(time)} – ${event.end.atZone(zone).format(time)}"
+
+        val style = NotificationCompat.ProgressStyle()
+            .setStyledByProgress(true)
+            .setProgress(progress)
+            .setProgressSegments(listOf(NotificationCompat.ProgressStyle.Segment(1000).setColor(event.color)))
+
+        val b = NotificationCompat.Builder(context, Channels.NEXT_UP)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(if (started) event.title else "${event.title} in $minutesUntil min")
+            .setContentText(listOfNotNull(range, event.location).joinToString(" · "))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_EVENT)
+            .setContentIntent(openApp(context))
+            .setStyle(style)
+            .setRequestPromotedOngoing(true)
+            .setShortCriticalText(if (started) "Now" else "${minutesUntil}m")
+            .setWhen(if (started) event.end.toEpochMilli() else event.begin.toEpochMilli())
+            .setUsesChronometer(true)
+            .setChronometerCountDown(true)
+        runCatching { NotificationManagerCompat.from(context).notify(NEXT_UP_ID, b.build()) }
+    }
+
+    fun clearNextUp(context: Context) = NotificationManagerCompat.from(context).cancel(NEXT_UP_ID)
+
+    fun transition(context: Context, t: Transition) {
+        if (!canPost(context)) return
+        val time = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
+        val title = t.from?.let { "Wrap up ${it.title}" } ?: "Get ready"
+        val text = buildString {
+            append("Next: ${t.to.title} at ${t.to.start.format(time)}")
+            t.leaveBy?.let { append(" · leave by ${it.format(time)} (${t.travelMinutes} min)") }
+            t.to.location?.let { if (t.leaveBy != null) append("\n$it") }
+        }
+        val n = NotificationCompat.Builder(context, Channels.TRANSITIONS)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(openApp(context))
+            .setTimeoutAfter(Duration.ofMinutes(30).toMillis())
+            .setAutoCancel(true)
+            .build()
+        runCatching { NotificationManagerCompat.from(context).notify(TRANSITION_ID, n) }
+    }
+}
+
+class NextUpController(
+    private val context: Context,
+    private val container: io.github.cst1.remindr.AppContainer,
+) {
+    suspend fun refresh(fireTransition: Boolean = false) {
+        val settings = container.settings.current()
+        val now = Instant.now()
+        val zone = ZoneId.systemDefault()
+        val events = container.calendar.instances(now.minus(Duration.ofHours(12)), now.plus(Duration.ofDays(2)))
+            .filter { !it.allDay && it.end.isAfter(now) && it.calendarId !in settings.hiddenCalendars }
+        transitions(settings, events, now, zone, fireTransition)
+        if (!settings.nextUpLiveUpdates) {
+            Notifications.clearNextUp(context)
+            return
+        }
+        val current = events.firstOrNull { !it.begin.isAfter(now) }
+        val next = events.firstOrNull { it.begin.isAfter(now) }
+        val lead = Duration.ofMinutes(LEAD_MINUTES)
+        val show = when {
+            next != null && Duration.between(now, next.begin) <= lead -> next
+            current != null -> current
+            else -> null
+        }
+        if (show != null) Notifications.nextUp(context, show, now) else Notifications.clearNextUp(context)
+
+        val wakeups = buildList {
+            if (show != null) {
+                if (show.begin.isAfter(now)) add(show.begin) else add(now.plus(Duration.ofMinutes(TICK_MINUTES)))
+                add(show.end)
+            }
+            next?.let { add(it.begin.minus(lead)) }
+        }.filter { it.isAfter(now) }
+        wakeups.minOrNull()?.let { container.scheduler.scheduleNextUp(it) }
+    }
+
+    private suspend fun transitions(
+        settings: io.github.cst1.remindr.data.settings.AppSettings,
+        events: List<CalendarEvent>,
+        now: Instant,
+        zone: ZoneId,
+        fire: Boolean,
+    ) {
+        if (!settings.transitionNudges) {
+            container.scheduler.scheduleTransition(null)
+            return
+        }
+        val travel = container.db.eventMeta().allOnce().associate { it.eventId to it.travelMinutes }
+        val activities = events.map {
+            Activity(
+                key = "e${it.eventId}@${it.begin.toEpochMilli()}",
+                title = it.title,
+                start = it.begin.atZone(zone).toLocalDateTime(),
+                end = it.end.atZone(zone).toLocalDateTime(),
+                location = it.location,
+                travelMinutes = travel[it.eventId],
+            )
+        } + container.reminders.upcoming(now.minus(Duration.ofHours(12)).toEpochMilli())
+            .filter { !it.allDay && it.dueAt != null }
+            .map {
+                val start = Instant.ofEpochMilli(it.dueAt!!).atZone(zone).toLocalDateTime()
+                Activity("r${it.id}", it.title, start, start.plusMinutes(it.durationMinutes.toLong()), it.location)
+            }
+        val nowLocal = now.atZone(zone).toLocalDateTime()
+        if (fire) {
+            TransitionPlanner.next(activities, nowLocal.minusMinutes(3), settings.transitionLeadMinutes, settings.commute)
+                ?.takeIf { !it.at.isAfter(nowLocal.plusMinutes(1)) }
+                ?.let { Notifications.transition(context, it) }
+        }
+        val upcoming = TransitionPlanner.next(activities, nowLocal.plusMinutes(1), settings.transitionLeadMinutes, settings.commute)
+        container.scheduler.scheduleTransition(upcoming?.at?.atZone(zone)?.toInstant())
+    }
+
+    companion object {
+        const val LEAD_MINUTES = 15L
+        const val TICK_MINUTES = 5L
+    }
+}
+
+fun Repeat.nextDue(dueAt: Long, zone: ZoneId): Long? =
+    next(Instant.ofEpochMilli(dueAt).atZone(zone).toLocalDateTime())?.atZone(zone)?.toInstant()?.toEpochMilli()

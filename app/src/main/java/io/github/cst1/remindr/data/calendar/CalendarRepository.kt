@@ -1,0 +1,286 @@
+package io.github.cst1.remindr.data.calendar
+
+import android.Manifest
+import android.content.ContentUris
+import android.content.ContentValues
+import android.content.Context
+import android.content.pm.PackageManager
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.provider.CalendarContract
+import android.provider.CalendarContract.Calendars
+import android.provider.CalendarContract.Events
+import android.provider.CalendarContract.ExtendedProperties
+import android.provider.CalendarContract.Instances
+import androidx.core.content.ContextCompat
+import io.github.cst1.remindr.domain.Energy
+import io.github.cst1.remindr.domain.Repeat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.util.TimeZone
+
+data class CalendarInfo(
+    val id: Long,
+    val name: String,
+    val account: String,
+    val accountType: String,
+    val color: Int,
+    val writable: Boolean,
+    val visible: Boolean,
+)
+
+data class CalendarEvent(
+    val eventId: Long,
+    val calendarId: Long,
+    val title: String,
+    val begin: Instant,
+    val end: Instant,
+    val allDay: Boolean,
+    val location: String?,
+    val description: String?,
+    val color: Int,
+    val calendarName: String,
+    val energy: Energy?,
+    val recurring: Boolean = false,
+    val writable: Boolean = false,
+) {
+    val movable: Boolean get() = writable && !recurring && !allDay
+}
+
+data class NewEvent(
+    val calendarId: Long,
+    val title: String,
+    val start: LocalDateTime,
+    val end: LocalDateTime,
+    val allDay: Boolean,
+    val location: String? = null,
+    val description: String? = null,
+    val repeat: Repeat = Repeat.NONE,
+    val energy: Energy? = null,
+    val alertMinutes: Int? = 10,
+)
+
+class CalendarRepository(private val context: Context) {
+    private val resolver get() = context.contentResolver
+
+    fun hasPermission(): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
+
+    fun changes(): Flow<Unit> = callbackFlow {
+        trySend(Unit)
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                trySend(Unit)
+            }
+        }
+        if (hasPermission()) resolver.registerContentObserver(CalendarContract.CONTENT_URI, true, observer)
+        awaitClose { resolver.unregisterContentObserver(observer) }
+    }
+
+    suspend fun calendars(): List<CalendarInfo> = withContext(Dispatchers.IO) {
+        if (!hasPermission()) return@withContext emptyList()
+        val projection = arrayOf(
+            Calendars._ID, Calendars.CALENDAR_DISPLAY_NAME, Calendars.ACCOUNT_NAME, Calendars.ACCOUNT_TYPE,
+            Calendars.CALENDAR_COLOR, Calendars.CALENDAR_ACCESS_LEVEL, Calendars.VISIBLE,
+        )
+        resolver.query(Calendars.CONTENT_URI, projection, null, null, Calendars.ACCOUNT_NAME)?.use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    add(
+                        CalendarInfo(
+                            id = c.getLong(0),
+                            name = c.getString(1) ?: "",
+                            account = c.getString(2) ?: "",
+                            accountType = c.getString(3) ?: "",
+                            color = c.getInt(4),
+                            writable = c.getInt(5) >= Calendars.CAL_ACCESS_CONTRIBUTOR,
+                            visible = c.getInt(6) == 1,
+                        ),
+                    )
+                }
+            }
+        } ?: emptyList()
+    }
+
+    suspend fun instances(from: Instant, to: Instant): List<CalendarEvent> = withContext(Dispatchers.IO) {
+        if (!hasPermission()) return@withContext emptyList()
+        val uri = Instances.CONTENT_URI.buildUpon().also {
+            ContentUris.appendId(it, from.toEpochMilli())
+            ContentUris.appendId(it, to.toEpochMilli())
+        }.build()
+        val projection = arrayOf(
+            Instances.EVENT_ID, Instances.CALENDAR_ID, Instances.TITLE, Instances.BEGIN, Instances.END,
+            Instances.ALL_DAY, Instances.EVENT_LOCATION, Instances.DESCRIPTION, Instances.DISPLAY_COLOR,
+            Instances.CALENDAR_DISPLAY_NAME, Instances.VISIBLE, Instances.RRULE, Instances.CALENDAR_ACCESS_LEVEL,
+        )
+        val events = resolver.query(uri, projection, null, null, "${Instances.BEGIN} ASC")?.use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    if (c.getInt(10) != 1) continue
+                    val allDay = c.getInt(5) == 1
+                    val description = c.getString(7)
+                    add(
+                        CalendarEvent(
+                            eventId = c.getLong(0),
+                            calendarId = c.getLong(1),
+                            title = c.getString(2)?.ifBlank { null } ?: "(No title)",
+                            begin = Instant.ofEpochMilli(c.getLong(3)).let { if (allDay) utcDayToLocal(it) else it },
+                            end = Instant.ofEpochMilli(c.getLong(4)).let { if (allDay) utcDayToLocal(it) else it },
+                            allDay = allDay,
+                            location = c.getString(6)?.ifBlank { null },
+                            description = description,
+                            color = c.getInt(8),
+                            calendarName = c.getString(9) ?: "",
+                            energy = EnergyMarker.read(description),
+                            recurring = !c.getString(11).isNullOrBlank(),
+                            writable = c.getInt(12) >= Calendars.CAL_ACCESS_CONTRIBUTOR,
+                        ),
+                    )
+                }
+            }
+        } ?: emptyList()
+        val props = energyProperties(events.map { it.eventId }.distinct())
+        events.map { e -> props[e.eventId]?.let { e.copy(energy = it) } ?: e }
+    }
+
+    private fun energyProperties(ids: List<Long>): Map<Long, Energy> {
+        if (ids.isEmpty()) return emptyMap()
+        val out = HashMap<Long, Energy>()
+        ids.chunked(400).forEach { chunk ->
+            resolver.query(
+                ExtendedProperties.CONTENT_URI,
+                arrayOf(ExtendedProperties.EVENT_ID, ExtendedProperties.VALUE),
+                "${ExtendedProperties.NAME} = ? AND ${ExtendedProperties.EVENT_ID} IN (${chunk.joinToString(",")})",
+                arrayOf(EnergyMarker.PROPERTY),
+                null,
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    c.getString(1)?.toIntOrNull()?.let { out[c.getLong(0)] = Energy.of(it) }
+                }
+            }
+        }
+        return out
+    }
+
+    private fun utcDayToLocal(utc: Instant): Instant {
+        val d = utc.atZone(ZoneId.of("UTC")).toLocalDate()
+        return d.atStartOfDay(ZoneId.systemDefault()).toInstant()
+    }
+
+    suspend fun insert(event: NewEvent): Long = withContext(Dispatchers.IO) {
+        val zone = ZoneId.systemDefault()
+        val values = ContentValues().apply {
+            put(Events.CALENDAR_ID, event.calendarId)
+            put(Events.TITLE, event.title)
+            put(Events.DESCRIPTION, EnergyMarker.write(event.description, event.energy))
+            event.location?.let { put(Events.EVENT_LOCATION, it) }
+            if (event.allDay) {
+                val utc = ZoneId.of("UTC")
+                put(Events.DTSTART, event.start.toLocalDate().atStartOfDay(utc).toInstant().toEpochMilli())
+                put(Events.ALL_DAY, 1)
+                put(Events.EVENT_TIMEZONE, "UTC")
+                if (event.repeat == Repeat.NONE) {
+                    put(Events.DTEND, event.end.toLocalDate().atStartOfDay(utc).toInstant().toEpochMilli())
+                } else {
+                    put(Events.DURATION, "P1D")
+                }
+            } else {
+                put(Events.DTSTART, event.start.atZone(zone).toInstant().toEpochMilli())
+                put(Events.EVENT_TIMEZONE, TimeZone.getDefault().id)
+                if (event.repeat == Repeat.NONE) {
+                    put(Events.DTEND, event.end.atZone(zone).toInstant().toEpochMilli())
+                } else {
+                    val minutes = java.time.Duration.between(event.start, event.end).toMinutes()
+                    put(Events.DURATION, "PT${minutes}M")
+                }
+            }
+            event.repeat.rrule()?.let { put(Events.RRULE, it) }
+            put(Events.HAS_ALARM, if (event.alertMinutes != null) 1 else 0)
+        }
+        val uri = resolver.insert(Events.CONTENT_URI, values) ?: error("Calendar refused the event")
+        val id = ContentUris.parseId(uri)
+        event.alertMinutes?.let { minutes ->
+            resolver.insert(
+                CalendarContract.Reminders.CONTENT_URI,
+                ContentValues().apply {
+                    put(CalendarContract.Reminders.EVENT_ID, id)
+                    put(CalendarContract.Reminders.MINUTES, minutes)
+                    put(CalendarContract.Reminders.METHOD, CalendarContract.Reminders.METHOD_ALERT)
+                },
+            )
+        }
+        event.energy?.let { setEnergy(id, it) }
+        id
+    }
+
+    suspend fun setEnergy(eventId: Long, energy: Energy?) = withContext(Dispatchers.IO) {
+        resolver.delete(
+            ExtendedProperties.CONTENT_URI,
+            "${ExtendedProperties.EVENT_ID} = ? AND ${ExtendedProperties.NAME} = ?",
+            arrayOf(eventId.toString(), EnergyMarker.PROPERTY),
+        )
+        if (energy != null) {
+            runCatching {
+                resolver.insert(
+                    ExtendedProperties.CONTENT_URI,
+                    ContentValues().apply {
+                        put(ExtendedProperties.EVENT_ID, eventId)
+                        put(ExtendedProperties.NAME, EnergyMarker.PROPERTY)
+                        put(ExtendedProperties.VALUE, energy.value.toString())
+                    },
+                )
+            }
+        }
+        val current = resolver.query(
+            ContentUris.withAppendedId(Events.CONTENT_URI, eventId), arrayOf(Events.DESCRIPTION), null, null, null,
+        )?.use { if (it.moveToFirst()) it.getString(0) else null }
+        resolver.update(
+            ContentUris.withAppendedId(Events.CONTENT_URI, eventId),
+            ContentValues().apply { put(Events.DESCRIPTION, EnergyMarker.write(current, energy)) },
+            null, null,
+        )
+    }
+
+    suspend fun move(eventId: Long, start: LocalDateTime, end: LocalDateTime) = withContext(Dispatchers.IO) {
+        val zone = ZoneId.systemDefault()
+        resolver.update(
+            ContentUris.withAppendedId(Events.CONTENT_URI, eventId),
+            ContentValues().apply {
+                put(Events.DTSTART, start.atZone(zone).toInstant().toEpochMilli())
+                put(Events.DTEND, end.atZone(zone).toInstant().toEpochMilli())
+            },
+            null, null,
+        )
+    }
+
+    suspend fun delete(eventId: Long) = withContext(Dispatchers.IO) {
+        resolver.delete(ContentUris.withAppendedId(Events.CONTENT_URI, eventId), null, null)
+    }
+}
+
+object EnergyMarker {
+    const val PROPERTY = "remindr:energy"
+    private val regex = Regex("^\\[energy: (low|medium|high)]\\s*\\n?", setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE))
+
+    fun read(description: String?): Energy? = description?.let { regex.find(it) }?.groupValues?.get(1)?.let {
+        when (it.lowercase()) {
+            "low" -> Energy.LOW
+            "medium" -> Energy.MEDIUM
+            else -> Energy.HIGH
+        }
+    }
+
+    fun write(description: String?, energy: Energy?): String {
+        val stripped = description?.replace(regex, "")?.trim().orEmpty()
+        if (energy == null) return stripped
+        val marker = "[energy: ${energy.name.lowercase()}]"
+        return if (stripped.isEmpty()) marker else "$marker\n$stripped"
+    }
+}

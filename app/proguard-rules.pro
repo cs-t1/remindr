@@ -1,0 +1,13 @@
+-keep class com.anthropic.** { *; }
+-keep class com.openai.** { *; }
+-keep class com.fasterxml.jackson.** { *; }
+-keepattributes Signature,*Annotation*,InnerClasses,EnclosingMethod
+-dontwarn com.fasterxml.jackson.**
+-dontwarn com.google.errorprone.annotations.**
+-dontwarn org.slf4j.**
+-dontwarn java.beans.**
+-dontwarn javax.annotation.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
+-keep class io.github.cst1.remindr.ai.** { *; }

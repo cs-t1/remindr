@@ -1,0 +1,202 @@
+package io.github.cst1.remindr.ui.agenda
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.cst1.remindr.AppContainer
+import io.github.cst1.remindr.container
+import io.github.cst1.remindr.ui.AgendaDay
+import io.github.cst1.remindr.ui.AgendaItem
+import io.github.cst1.remindr.ui.QuickAdd
+import io.github.cst1.remindr.ui.QuickAddScaffold
+import io.github.cst1.remindr.ui.common.LocalDense
+import io.github.cst1.remindr.ui.common.QuickAddBar
+import io.github.cst1.remindr.ui.common.SoftCard
+import io.github.cst1.remindr.ui.loadAgenda
+import io.github.cst1.remindr.ui.sheets.ItemSheet
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
+import java.util.Locale
+
+class AgendaViewModel(private val c: AppContainer) : ViewModel() {
+    private val _days = MutableStateFlow<List<AgendaDay>>(emptyList())
+    val days: StateFlow<List<AgendaDay>> = _days
+    val messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val quickAdd = QuickAdd(c, viewModelScope) { messages.tryEmit(it); refresh() }
+
+    init {
+        viewModelScope.launch {
+            merge(c.calendar.changes(), c.reminders.open().map { }, c.settings.settings.map { }).collect { load() }
+        }
+    }
+
+    fun refresh() {
+        viewModelScope.launch { load() }
+    }
+
+    fun toggle(item: AgendaItem.Reminder) {
+        viewModelScope.launch { c.actions.completeReminder(item.reminder.id) }
+    }
+
+    private suspend fun load() {
+        _days.value = c.loadAgenda(LocalDate.now(), DAYS)
+    }
+
+    companion object {
+        const val DAYS = 60
+    }
+}
+
+@Composable
+fun AgendaScreen(sharedText: String?) {
+    val c = LocalContext.current.container
+    val vm: AgendaViewModel = viewModel { AgendaViewModel(c) }
+    val snackbar = remember { SnackbarHostState() }
+    var openItem by remember { mutableStateOf<AgendaItem?>(null) }
+    LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
+    LaunchedEffect(sharedText) { sharedText?.let(vm.quickAdd::onText) }
+
+    QuickAddScaffold(vm.quickAdd, snackbar) { padding ->
+        AgendaList(vm, Modifier.fillMaxSize().padding(padding), onOpen = { openItem = it }, header = true)
+    }
+    openItem?.let { ItemSheet(it, onDismiss = { openItem = null; vm.refresh() }) }
+}
+
+@Composable
+fun AgendaList(vm: AgendaViewModel, modifier: Modifier = Modifier, onOpen: (AgendaItem) -> Unit, header: Boolean = false) {
+    val days by vm.days.collectAsStateWithLifecycle()
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var selected by remember { mutableStateOf(LocalDate.now()) }
+    val indexOfDay = remember(days) {
+        val map = HashMap<LocalDate, Int>()
+        var i = 0
+        days.forEach { d ->
+            if (d.items.isNotEmpty() || d.date == LocalDate.now()) {
+                map[d.date] = i
+                i += 1 + d.items.size
+            }
+        }
+        map
+    }
+
+    Column(modifier) {
+        if (header && !LocalDense.current.dense) {
+            Text(
+                LocalDate.now().format(DateTimeFormatter.ofPattern("MMMM yyyy")),
+                modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 8.dp),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            itemsIndexed(days.take(21), key = { _, d -> d.date.toString() }) { _, d ->
+                DayPill(d, selected = d.date == selected) {
+                    selected = d.date
+                    val target = indexOfDay.entries.filter { !it.key.isBefore(d.date) }.minByOrNull { it.key }?.value
+                    target?.let { scope.launch { list.animateScrollToItem(it) } }
+                }
+            }
+        }
+        LazyColumn(
+            state = list,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            days.filter { it.items.isNotEmpty() || it.date == LocalDate.now() }.forEach { day ->
+                item(key = "h${day.date}") { DayHeader(day.date) }
+                if (day.items.isEmpty()) {
+                    item(key = "empty${day.date}") {
+                        Text("Nothing planned", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp))
+                    }
+                }
+                day.items.forEach { item ->
+                    item(key = "${day.date}-${item.key}") {
+                        SoftCard(item, onClick = { onOpen(item) }, onToggle = (item as? AgendaItem.Reminder)?.let { r -> { vm.toggle(r) } })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DayPill(day: AgendaDay, selected: Boolean, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerLowest,
+        contentColor = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
+    ) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(day.date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()), style = MaterialTheme.typography.labelSmall)
+            Text(day.date.dayOfMonth.toString(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                day.items.filterIsInstance<AgendaItem.Event>().take(3).forEach {
+                    Surface(Modifier.size(5.dp), shape = CircleShape, color = androidx.compose.ui.graphics.Color(it.event.color or 0xFF000000.toInt())) {}
+                }
+                if (day.items.isEmpty()) Spacer(Modifier.size(5.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun DayHeader(date: LocalDate) {
+    val today = LocalDate.now()
+    val label = when (date) {
+        today -> "Today"
+        today.plusDays(1) -> "Tomorrow"
+        else -> date.format(DateTimeFormatter.ofPattern("EEEE d MMMM"))
+    }
+    Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 10.dp), verticalAlignment = Alignment.Bottom) {
+        Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+        if (date == today || date == today.plusDays(1)) {
+            Spacer(Modifier.width(8.dp))
+            Text(date.format(DateTimeFormatter.ofPattern("EEE d MMM")), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
