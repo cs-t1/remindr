@@ -27,10 +27,8 @@ private val Context.dataStore by preferencesDataStore("settings")
 
 enum class AiProvider(val label: String, val defaultModel: String) {
     OFF("Off (on-device only)", ""),
-    CLAUDE("Claude", "claude-opus-5-5"),
-    OPENAI("OpenAI / Codex", "gpt-5.1"),
-    CUSTOM("Custom OpenAI-compatible server", ""),
     HERMES("Hermes (your agent)", "hermes"),
+    CUSTOM("Custom OpenAI-compatible server", ""),
 }
 
 data class AppSettings(
@@ -167,8 +165,6 @@ class SecretStore(context: Context) {
     companion object {
         private const val ALIAS = "remindr-secrets"
         private const val TRANSFORM = "AES/GCM/NoPadding"
-        const val ANTHROPIC_KEY = "anthropic_api_key"
-        const val OPENAI_KEY = "openai_api_key"
         const val CUSTOM_KEY = "custom_api_key"
         const val HERMES_KEY = "hermes_api_key"
     }

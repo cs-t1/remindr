@@ -122,7 +122,7 @@ fun PlanScreen() {
                     Spacer(Modifier.size(8.dp))
                     Text(
                         if (s.ready) "Say how you feel or what changed. ${s.backendShort} sees today's calendar, to-dos, energy, sleep and commute, and proposes changes you can apply."
-                        else "Connect Hermes, Claude, OpenAI or your own server in settings first.",
+                        else "Connect Hermes (or your own server) in settings first.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

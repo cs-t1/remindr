@@ -1,19 +1,10 @@
 package io.github.cst1.remindr.ai
 
-import com.anthropic.client.AnthropicClient
-import com.anthropic.client.okhttp.AnthropicOkHttpClient
-import com.anthropic.models.messages.JsonOutputFormat
-import com.anthropic.models.messages.MessageCreateParams
-import com.anthropic.models.messages.OutputConfig
-import com.anthropic.models.messages.StopReason
 import com.fasterxml.jackson.annotation.JsonPropertyDescription
 import com.openai.client.OpenAIClient
 import com.openai.client.okhttp.OpenAIOkHttpClient
 import com.openai.models.chat.completions.ChatCompletionCreateParams
 import com.openai.models.ResponseFormatJsonSchema
-import com.openai.models.responses.ResponseCreateParams
-import com.openai.models.responses.ResponseFormatTextJsonSchemaConfig
-import com.openai.models.responses.ResponseTextConfig
 import io.github.cst1.remindr.data.settings.AiProvider
 import io.github.cst1.remindr.data.settings.AppSettings
 import io.github.cst1.remindr.data.settings.SecretStore
@@ -100,59 +91,8 @@ interface StructuredModel {
     suspend fun <T : Any> ask(system: String, user: String, type: Class<T>): T?
 }
 
-class ClaudeModel(apiKey: String, private val model: String) : StructuredModel {
-    private val client: AnthropicClient = AnthropicOkHttpClient.builder()
-        .apiKey(apiKey)
-        .timeout(Duration.ofSeconds(60))
-        .build()
-
-    override suspend fun <T : Any> ask(system: String, user: String, type: Class<T>): T? = withContext(Dispatchers.IO) {
-        val schema = JsonOutputFormat.Schema.builder().apply {
-            Schemas.of(type).forEach { (k, v) -> putAdditionalProperty(k, com.anthropic.core.JsonValue.from(v)) }
-        }.build()
-        val params = MessageCreateParams.builder()
-            .model(model)
-            .maxTokens(4096L)
-            .system(system)
-            .outputConfig(OutputConfig.builder().format(JsonOutputFormat.builder().schema(schema).build()).build())
-            .addUserMessage(user)
-            .build()
-        val response = client.messages().create(params)
-        if (response.stopReason().orElse(null) == StopReason.REFUSAL) return@withContext null
-        response.content().firstNotNullOfOrNull { it.text().orElse(null)?.text() }?.let { Schemas.parse(it, type) }
-    }
-}
-
 private fun openAiSchema(type: Class<*>): Map<String, com.openai.core.JsonValue> =
     Schemas.of(type).mapValues { com.openai.core.JsonValue.from(it.value) }
-
-class OpenAiModel(apiKey: String, private val model: String) : StructuredModel {
-    private val client: OpenAIClient = OpenAIOkHttpClient.builder()
-        .apiKey(apiKey)
-        .timeout(Duration.ofSeconds(60))
-        .build()
-
-    override suspend fun <T : Any> ask(system: String, user: String, type: Class<T>): T? = withContext(Dispatchers.IO) {
-        val format = ResponseFormatTextJsonSchemaConfig.builder()
-            .name("output")
-            .schema(ResponseFormatTextJsonSchemaConfig.Schema.builder().putAllAdditionalProperties(openAiSchema(type)).build())
-            .strict(true)
-            .build()
-        val params = ResponseCreateParams.builder()
-            .model(model)
-            .instructions(system)
-            .input(user)
-            .text(ResponseTextConfig.builder().format(format).build())
-            .build()
-        client.responses().create(params).output()
-            .asSequence()
-            .mapNotNull { it.message().orElse(null) }
-            .flatMap { it.content().asSequence() }
-            .mapNotNull { it.outputText().orElse(null)?.text() }
-            .firstOrNull()
-            ?.let { Schemas.parse(it, type) }
-    }
-}
 
 class OpenAiCompatibleModel(baseUrl: String, apiKey: String?, private val model: String) : StructuredModel {
     private val client: OpenAIClient = OpenAIOkHttpClient.builder()
@@ -213,8 +153,6 @@ class SmartService(private val secrets: SecretStore) {
         val modelName = settings.aiModel.ifBlank { settings.aiProvider.defaultModel }
         when (settings.aiProvider) {
             AiProvider.OFF -> null
-            AiProvider.CLAUDE -> secrets.get(SecretStore.ANTHROPIC_KEY)?.let { ClaudeModel(it, modelName) }
-            AiProvider.OPENAI -> secrets.get(SecretStore.OPENAI_KEY)?.let { OpenAiModel(it, modelName) }
             AiProvider.HERMES -> normalizeBaseUrl(settings.hermesUrl, requireV1 = true)?.let {
                 OpenAiCompatibleModel(it, secrets.get(SecretStore.HERMES_KEY), "hermes")
             }

@@ -165,7 +165,7 @@ fun InsightsScreen() {
                     else FilledTonalButton(onClick = vm::analyse, enabled = s.aiAvailable) { Text("Analyse") }
                 }
                 s.narrative?.let { Spacer(Modifier.height(8.dp)); Text(it, style = MaterialTheme.typography.bodyMedium) }
-                if (!s.aiAvailable) Text("Connect an AI provider in settings for categories and a written analysis.", style = MaterialTheme.typography.bodySmall)
+                if (!s.aiAvailable) Text("Connect Hermes in settings for categories and a written analysis.", style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextField(

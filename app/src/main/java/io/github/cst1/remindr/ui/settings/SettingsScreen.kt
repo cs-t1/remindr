@@ -77,20 +77,12 @@ fun SettingsScreen(onBack: () -> Unit) {
                         SecretField("API_SERVER_KEY", SecretStore.HERMES_KEY)
                         Field("Conversation", s.hermesConversation, "remindr-planning") { v -> set { it.copy(hermesConversation = v.trim().ifBlank { "remindr-planning" }) } }
                     }
-                    AiProvider.CLAUDE -> {
-                        SecretField("Anthropic API key", SecretStore.ANTHROPIC_KEY)
-                        Field("Model", s.aiModel, AiProvider.CLAUDE.defaultModel) { v -> set { it.copy(aiModel = v.trim()) } }
-                    }
-                    AiProvider.OPENAI -> {
-                        SecretField("OpenAI API key", SecretStore.OPENAI_KEY)
-                        Field("Model", s.aiModel, AiProvider.OPENAI.defaultModel) { v -> set { it.copy(aiModel = v.trim()) } }
-                    }
                     AiProvider.CUSTOM -> {
                         Field("Base URL", s.aiBaseUrl, "http://192.168.1.10:11434/v1", error = urlError(s.aiBaseUrl, false)) { v -> set { it.copy(aiBaseUrl = v.trim()) } }
                         Field("Model", s.aiModel, "llama3.3") { v -> set { it.copy(aiModel = v.trim()) } }
                         SecretField("API key (optional)", SecretStore.CUSTOM_KEY)
                     }
-                    AiProvider.OFF -> Text("Everything still works on-device: quick-add parsing, energy curve and slot finding.", style = MaterialTheme.typography.bodySmall)
+                    AiProvider.OFF -> Text("Everything still works on-device: quick-add parsing, energy curve and slot finding. Connect Hermes for planning, insights and smarter parsing; Hermes signs in to your models on your Mac.", style = MaterialTheme.typography.bodySmall)
                 }
             }
             Tile {

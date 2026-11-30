@@ -101,7 +101,6 @@ dependencies {
     implementation(libs.glance.material3)
     implementation(libs.health.connect)
 
-    implementation(libs.anthropic.java)
     implementation(libs.openai.java)
 
     testImplementation(libs.junit)

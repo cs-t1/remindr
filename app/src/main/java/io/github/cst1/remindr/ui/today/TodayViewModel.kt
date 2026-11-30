@@ -75,7 +75,7 @@ class TodayViewModel(private val c: AppContainer) : ViewModel() {
         val settings = c.settings.current()
         val debt = PlanRules.sleepDebtHours(sleep)
         val hint = when {
-            settings.aiProvider == AiProvider.OFF -> "Connect Claude, OpenAI or your own server in settings to get a plan that adapts to your day."
+            settings.aiProvider == AiProvider.OFF -> "Connect Hermes in settings to get a plan that adapts to your day."
             last != null && last.hours < 6.5 -> "Short night (${"%.1f".format(last.hours)} h). Want me to lighten today?"
             debt > 2 -> "You're ${"%.1f".format(debt)} h behind on sleep this week. Let's protect tonight."
             else -> "Tell me about today and I'll reshuffle it around your energy, sleep and commute."

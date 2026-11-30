@@ -1,4 +1,3 @@
--keep class com.anthropic.** { *; }
 -keep class com.openai.** { *; }
 -keep class com.fasterxml.jackson.** { *; }
 -keepattributes Signature,*Annotation*,InnerClasses,EnclosingMethod

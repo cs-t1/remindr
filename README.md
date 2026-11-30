@@ -1,13 +1,13 @@
 # remindr
 
-A calendar, notes and reminders app for Android 16, loosely inspired by Fantastical, built around energy levels and a daily plan advisor. It is a front-end for [Hermes](https://hermes-agent.nousresearch.com/) when you have it, and works with Claude, OpenAI or any OpenAI-compatible server otherwise.
+A calendar, notes and reminders app for Android 16, loosely inspired by Fantastical, built around energy levels and a daily plan advisor. Its smart parts run through [Hermes](https://hermes-agent.nousresearch.com/) (or any OpenAI-compatible server you point it at): the phone holds no model API keys, and Hermes signs in to whatever models it uses on your Mac.
 
 - **Today** — bento tiles: energy now, last night's sleep, next up, plan advisor, today's list. Two panes on wide or square screens; dense layout on small ones.
 - **Agenda** — soft cards tinted with each event's own calendar color, day pills, 60 days ahead.
-- **Plan** — chat with Hermes (or your chosen model) about today; proposals come back as cards you apply: slot a to-do, move a movable event, add a commute/break/focus block, a bedtime.
+- **Plan** — chat with Hermes about today; proposals come back as cards you apply: slot a to-do, move a movable event, add a commute/break/focus block, a bedtime.
 - **Notes** — standalone or attached to an event or reminder; list-detail on wide screens.
 - **Insights** — weekday × hour heatmap, typical day, AI-categorised "how often do I do X", a written analysis, and questions about your schedule.
-- **Quick add** — `Lunch with Sam friday 1pm at Café Flore !low`, `remind me to call mom in 2 hours`, `Gym every tuesday 7pm #health`, `note: trip ideas`. Parsed on-device; ✨ re-parses with your model.
+- **Quick add** — `Lunch with Sam friday 1pm at Café Flore !low`, `remind me to call mom in 2 hours`, `Gym every tuesday 7pm #health`, `note: trip ideas`. Parsed on-device; ✨ re-parses through Hermes.
 - **Notifications** — reminders with Done/Snooze, an Android 16 Live Update counting down to and through your next event, transition nudges ("wrap up X → Y at 13:00 · leave by 12:35"), energy check-ins.
 - **Widget** — Glance agenda widget (next up in small sizes, list and week strip in larger ones) with generated previews.
 
@@ -37,5 +37,5 @@ Each message to Hermes starts with a `[remindr context]` block (events with ids 
 ## Layout
 
 - `core/` — plain Kotlin/JVM: quick-add parser, energy model, insights, transition planner, plan context. Shared with the desktop companion.
-- `app/` — the Android app (Compose, Material 3 Expressive, Room, Glance, Health Connect, the Anthropic and OpenAI Java SDKs).
+- `app/` — the Android app (Compose, Material 3 Expressive, Room, Glance, Health Connect, the OpenAI Java SDK for Hermes' OpenAI-compatible API).
 - `flake.nix` — JDK 17, Android SDK and the emulator.
