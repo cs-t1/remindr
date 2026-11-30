@@ -11,3 +11,6 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
 -keep class io.github.cst1.remindr.ai.** { *; }
+-dontwarn com.google.auto.value.**
+-dontwarn java.lang.reflect.AnnotatedType
+-dontwarn java.lang.reflect.AnnotatedParameterizedType

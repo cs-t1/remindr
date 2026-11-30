@@ -34,6 +34,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -72,7 +73,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 Picker("Provider", s.aiProvider.label, AiProvider.entries.map { it.label }) { i -> set { it.copy(aiProvider = AiProvider.entries[i], aiModel = "") } }
                 when (s.aiProvider) {
                     AiProvider.HERMES -> {
-                        Field("Hermes API URL", s.hermesUrl, "http://mac.your-tailnet.ts.net:8642/v1") { v -> set { it.copy(hermesUrl = v.trim()) } }
+                        Field("Hermes API URL", s.hermesUrl, "http://mac.your-tailnet.ts.net:8642/v1", error = urlError(s.hermesUrl, true)) { v -> set { it.copy(hermesUrl = v.trim()) } }
                         SecretField("API_SERVER_KEY", SecretStore.HERMES_KEY)
                         Field("Conversation", s.hermesConversation, "remindr-planning") { v -> set { it.copy(hermesConversation = v.trim().ifBlank { "remindr-planning" }) } }
                     }
@@ -85,7 +86,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                         Field("Model", s.aiModel, AiProvider.OPENAI.defaultModel) { v -> set { it.copy(aiModel = v.trim()) } }
                     }
                     AiProvider.CUSTOM -> {
-                        Field("Base URL", s.aiBaseUrl, "http://192.168.1.10:11434/v1") { v -> set { it.copy(aiBaseUrl = v.trim()) } }
+                        Field("Base URL", s.aiBaseUrl, "http://192.168.1.10:11434/v1", error = urlError(s.aiBaseUrl, false)) { v -> set { it.copy(aiBaseUrl = v.trim()) } }
                         Field("Model", s.aiModel, "llama3.3") { v -> set { it.copy(aiModel = v.trim()) } }
                         SecretField("API key (optional)", SecretStore.CUSTOM_KEY)
                     }
@@ -147,17 +148,25 @@ private fun Toggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit)
 }
 
 @Composable
-private fun Field(label: String, value: String, hint: String, type: KeyboardType = KeyboardType.Text, onCommit: (String) -> Unit) {
-    var text by remember(value) { mutableStateOf(value) }
+private fun urlError(raw: String, v1: Boolean): String? =
+    if (raw.isNotBlank() && io.github.cst1.remindr.ai.normalizeBaseUrl(raw, v1) == null) "Not a valid http(s) URL" else null
+
+@Composable
+private fun Field(label: String, value: String, hint: String, type: KeyboardType = KeyboardType.Text, error: String? = null, onCommit: (String) -> Unit) {
+    var text by remember { mutableStateOf(value) }
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(value) { if (!focused && text != value) text = value }
     OutlinedTextField(
         value = text,
         onValueChange = { text = it; onCommit(it) },
         label = { Text(label) },
         placeholder = { Text(hint) },
         singleLine = true,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        isError = error != null,
+        supportingText = error?.let { { Text(it) } },
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).onFocusChanged { focused = it.isFocused },
         shape = MaterialTheme.shapes.medium,
-        keyboardOptions = KeyboardOptions(keyboardType = type),
+        keyboardOptions = KeyboardOptions(keyboardType = if (error != null || label.contains("URL")) KeyboardType.Uri else type, autoCorrectEnabled = false),
     )
 }
 

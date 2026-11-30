@@ -2,15 +2,18 @@ package io.github.cst1.remindr.ai
 
 import com.anthropic.client.AnthropicClient
 import com.anthropic.client.okhttp.AnthropicOkHttpClient
+import com.anthropic.models.messages.JsonOutputFormat
 import com.anthropic.models.messages.MessageCreateParams
+import com.anthropic.models.messages.OutputConfig
 import com.anthropic.models.messages.StopReason
 import com.fasterxml.jackson.annotation.JsonPropertyDescription
-import com.fasterxml.jackson.databind.DeserializationFeature
-import com.fasterxml.jackson.databind.ObjectMapper
 import com.openai.client.OpenAIClient
 import com.openai.client.okhttp.OpenAIOkHttpClient
 import com.openai.models.chat.completions.ChatCompletionCreateParams
+import com.openai.models.ResponseFormatJsonSchema
 import com.openai.models.responses.ResponseCreateParams
+import com.openai.models.responses.ResponseFormatTextJsonSchemaConfig
+import com.openai.models.responses.ResponseTextConfig
 import io.github.cst1.remindr.data.settings.AiProvider
 import io.github.cst1.remindr.data.settings.AppSettings
 import io.github.cst1.remindr.data.settings.SecretStore
@@ -104,18 +107,24 @@ class ClaudeModel(apiKey: String, private val model: String) : StructuredModel {
         .build()
 
     override suspend fun <T : Any> ask(system: String, user: String, type: Class<T>): T? = withContext(Dispatchers.IO) {
+        val schema = JsonOutputFormat.Schema.builder().apply {
+            Schemas.of(type).forEach { (k, v) -> putAdditionalProperty(k, com.anthropic.core.JsonValue.from(v)) }
+        }.build()
         val params = MessageCreateParams.builder()
             .model(model)
             .maxTokens(4096L)
             .system(system)
-            .outputConfig(type)
+            .outputConfig(OutputConfig.builder().format(JsonOutputFormat.builder().schema(schema).build()).build())
             .addUserMessage(user)
             .build()
         val response = client.messages().create(params)
         if (response.stopReason().orElse(null) == StopReason.REFUSAL) return@withContext null
-        response.content().firstNotNullOfOrNull { it.text().orElse(null)?.text() }
+        response.content().firstNotNullOfOrNull { it.text().orElse(null)?.text() }?.let { Schemas.parse(it, type) }
     }
 }
+
+private fun openAiSchema(type: Class<*>): Map<String, com.openai.core.JsonValue> =
+    Schemas.of(type).mapValues { com.openai.core.JsonValue.from(it.value) }
 
 class OpenAiModel(apiKey: String, private val model: String) : StructuredModel {
     private val client: OpenAIClient = OpenAIOkHttpClient.builder()
@@ -124,18 +133,24 @@ class OpenAiModel(apiKey: String, private val model: String) : StructuredModel {
         .build()
 
     override suspend fun <T : Any> ask(system: String, user: String, type: Class<T>): T? = withContext(Dispatchers.IO) {
+        val format = ResponseFormatTextJsonSchemaConfig.builder()
+            .name("output")
+            .schema(ResponseFormatTextJsonSchemaConfig.Schema.builder().putAllAdditionalProperties(openAiSchema(type)).build())
+            .strict(true)
+            .build()
         val params = ResponseCreateParams.builder()
             .model(model)
             .instructions(system)
             .input(user)
-            .text(type)
+            .text(ResponseTextConfig.builder().format(format).build())
             .build()
         client.responses().create(params).output()
             .asSequence()
             .mapNotNull { it.message().orElse(null) }
             .flatMap { it.content().asSequence() }
-            .mapNotNull { it.outputText().orElse(null) }
+            .mapNotNull { it.outputText().orElse(null)?.text() }
             .firstOrNull()
+            ?.let { Schemas.parse(it, type) }
     }
 }
 
@@ -145,61 +160,69 @@ class OpenAiCompatibleModel(baseUrl: String, apiKey: String?, private val model:
         .apiKey(apiKey?.ifBlank { null } ?: "unused")
         .timeout(Duration.ofSeconds(120))
         .build()
-    private val mapper = ObjectMapper()
-        .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
 
     override suspend fun <T : Any> ask(system: String, user: String, type: Class<T>): T? = withContext(Dispatchers.IO) {
         runCatching { structured(system, user, type) }.getOrNull() ?: freeform(system, user, type)
     }
 
     private fun <T : Any> structured(system: String, user: String, type: Class<T>): T? {
+        val format = ResponseFormatJsonSchema.builder()
+            .jsonSchema(
+                ResponseFormatJsonSchema.JsonSchema.builder()
+                    .name("output")
+                    .schema(ResponseFormatJsonSchema.JsonSchema.Schema.builder().putAllAdditionalProperties(openAiSchema(type)).build())
+                    .strict(true)
+                    .build(),
+            )
+            .build()
         val params = ChatCompletionCreateParams.builder()
             .model(model)
             .addSystemMessage(system)
             .addUserMessage(user)
-            .responseFormat(type)
+            .responseFormat(format)
             .build()
         return client.chat().completions().create(params).choices()
             .firstNotNullOfOrNull { it.message().content().orElse(null) }
+            ?.let { Schemas.parse(it, type) }
     }
 
     private fun <T : Any> freeform(system: String, user: String, type: Class<T>): T? {
-        val example = mapper.writeValueAsString(type.getDeclaredConstructor().newInstance())
+        val example = Schemas.mapper.writeValueAsString(type.getDeclaredConstructor().newInstance())
         val params = ChatCompletionCreateParams.builder()
             .model(model)
             .addSystemMessage("$system\n\nReply with only a JSON object shaped like this example, no prose, no code fence:\n$example")
             .addUserMessage(user)
             .build()
-        val raw = client.chat().completions().create(params).choices()
-            .firstNotNullOfOrNull { it.message().content().orElse(null) } ?: return null
-        val json = raw.substringAfter('{', "").substringBeforeLast('}', "").let { if (it.isEmpty()) return null else "{$it}" }
-        return runCatching { mapper.readValue(json, type) }.getOrNull()
+        return client.chat().completions().create(params).choices()
+            .firstNotNullOfOrNull { it.message().content().orElse(null) }
+            ?.let { Schemas.parse(it, type) }
     }
 }
 
 class SmartService(private val secrets: SecretStore) {
     fun hermes(settings: AppSettings): HermesClient? {
-        if (settings.hermesUrl.isBlank()) return null
+        val url = normalizeBaseUrl(settings.hermesUrl, requireV1 = true) ?: return null
         val key = secrets.get(SecretStore.HERMES_KEY) ?: return null
-        return HermesClient(settings.hermesUrl, key, settings.hermesConversation)
+        return runCatching { HermesClient(url, key, settings.hermesConversation) }.getOrNull()
     }
 
     private val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm")
     private val dayFmt = DateTimeFormatter.ofPattern("EEEE yyyy-MM-dd HH:mm")
 
-    fun model(settings: AppSettings): StructuredModel? {
+    fun model(settings: AppSettings): StructuredModel? = runCatching {
         val modelName = settings.aiModel.ifBlank { settings.aiProvider.defaultModel }
-        return when (settings.aiProvider) {
+        when (settings.aiProvider) {
             AiProvider.OFF -> null
             AiProvider.CLAUDE -> secrets.get(SecretStore.ANTHROPIC_KEY)?.let { ClaudeModel(it, modelName) }
             AiProvider.OPENAI -> secrets.get(SecretStore.OPENAI_KEY)?.let { OpenAiModel(it, modelName) }
-            AiProvider.HERMES -> settings.hermesUrl.takeIf { it.isNotBlank() }?.let { url ->
-                OpenAiCompatibleModel(url.trimEnd('/').let { if (it.endsWith("/v1")) it else "$it/v1" }, secrets.get(SecretStore.HERMES_KEY), "hermes")
+            AiProvider.HERMES -> normalizeBaseUrl(settings.hermesUrl, requireV1 = true)?.let {
+                OpenAiCompatibleModel(it, secrets.get(SecretStore.HERMES_KEY), "hermes")
             }
-            AiProvider.CUSTOM -> settings.aiBaseUrl.takeIf { it.isNotBlank() && modelName.isNotBlank() }
+            AiProvider.CUSTOM -> normalizeBaseUrl(settings.aiBaseUrl, requireV1 = false)
+                ?.takeIf { modelName.isNotBlank() }
                 ?.let { OpenAiCompatibleModel(it, secrets.get(SecretStore.CUSTOM_KEY), modelName) }
         }
-    }
+    }.getOrNull()
 
     suspend fun parse(settings: AppSettings, text: String, now: LocalDateTime, zone: ZoneId): ParsedEntry? {
         val m = model(settings) ?: return null
@@ -318,4 +341,13 @@ class SmartService(private val secrets: SecretStore) {
         "high" -> Energy.HIGH
         else -> null
     }
+}
+
+fun normalizeBaseUrl(raw: String, requireV1: Boolean): String? {
+    val trimmed = raw.trim().trimEnd('/')
+    if (trimmed.isEmpty()) return null
+    val withScheme = if (Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://").containsMatchIn(trimmed)) trimmed else "http://$trimmed"
+    val uri = runCatching { java.net.URI(withScheme) }.getOrNull() ?: return null
+    if (uri.host.isNullOrBlank() || uri.scheme?.lowercase() !in setOf("http", "https")) return null
+    return if (requireV1 && !withScheme.endsWith("/v1")) "$withScheme/v1" else withScheme
 }

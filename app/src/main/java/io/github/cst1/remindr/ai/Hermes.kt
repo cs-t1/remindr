@@ -1,7 +1,5 @@
 package io.github.cst1.remindr.ai
 
-import com.fasterxml.jackson.databind.DeserializationFeature
-import com.fasterxml.jackson.databind.ObjectMapper
 import com.openai.client.OpenAIClient
 import com.openai.client.okhttp.OpenAIOkHttpClient
 import com.openai.models.responses.ResponseCreateParams
@@ -20,11 +18,10 @@ data class HermesReply(val text: String, val proposals: List<Proposal>)
 
 class HermesClient(baseUrl: String, apiKey: String, private val conversation: String) {
     private val client: OpenAIClient = OpenAIOkHttpClient.builder()
-        .baseUrl(baseUrl.trimEnd('/').let { if (it.endsWith("/v1")) it else "$it/v1" })
+        .baseUrl(baseUrl)
         .apiKey(apiKey)
         .timeout(Duration.ofMinutes(5))
         .build()
-    private val mapper = ObjectMapper().configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
     private val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm")
 
     suspend fun send(userText: String, ctx: PlanContext): HermesReply = withContext(Dispatchers.IO) {
@@ -54,7 +51,7 @@ class HermesClient(baseUrl: String, apiKey: String, private val conversation: St
     private fun extract(text: String): Pair<String, List<Proposal>> {
         val block = BLOCK.find(text) ?: return text.trim() to emptyList()
         val prose = text.removeRange(block.range).trim()
-        val parsed = runCatching { mapper.readValue(block.groupValues[1], AdviceOut::class.java) }.getOrNull()
+        val parsed = Schemas.parse(block.groupValues[1], AdviceOut::class.java)
             ?: return prose to emptyList()
         val proposals = parsed.items.mapNotNull { item ->
             val kind = when (item.kind.lowercase()) {
