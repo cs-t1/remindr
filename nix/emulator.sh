@@ -15,4 +15,12 @@ if ! "$ANDROID_HOME/emulator/emulator" -list-avds | grep -qx "$avd_name"; then
   printf 'hw.keyboard=yes\nhw.gpu.enabled=yes\nhw.gpu.mode=auto\n' >> "$ANDROID_AVD_HOME/$avd_name.avd/config.ini"
 fi
 
+adb="$ANDROID_HOME/platform-tools/adb"
+for serial in $("$adb" devices | awk '/^emulator-/ && $2 == "device" {print $1}'); do
+  if [ "$("$adb" -s "$serial" emu avd name 2>/dev/null | head -n1 | tr -d '\r')" = "$avd_name" ]; then
+    echo "$avd_name is already running as $serial"
+    exit 0
+  fi
+done
+
 exec "$ANDROID_HOME/emulator/emulator" -avd "$avd_name" -no-snapshot-save "$@"
