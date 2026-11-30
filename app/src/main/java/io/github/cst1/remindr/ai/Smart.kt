@@ -162,6 +162,41 @@ class SmartService(private val secrets: SecretStore) {
         }
     }.getOrNull()
 
+    suspend fun testConnection(settings: AppSettings): String = withContext(Dispatchers.IO) {
+        val (raw, keyName) = when (settings.aiProvider) {
+            AiProvider.HERMES -> settings.hermesUrl to SecretStore.HERMES_KEY
+            AiProvider.CUSTOM -> settings.aiBaseUrl to SecretStore.CUSTOM_KEY
+            AiProvider.OFF -> return@withContext "No assistant selected"
+        }
+        val base = normalizeBaseUrl(raw, requireV1 = settings.aiProvider == AiProvider.HERMES)
+            ?: return@withContext "Enter a valid URL first"
+        val key = secrets.get(keyName)
+        if (settings.aiProvider == AiProvider.HERMES && key == null) return@withContext "Save the API key first"
+        val request = okhttp3.Request.Builder().url("$base/models")
+            .apply { key?.let { header("Authorization", "Bearer $it") } }
+            .build()
+        val client = okhttp3.OkHttpClient.Builder()
+            .connectTimeout(Duration.ofSeconds(8))
+            .readTimeout(Duration.ofSeconds(8))
+            .build()
+        runCatching {
+            client.newCall(request).execute().use { r ->
+                when (r.code) {
+                    200 -> "Connected ✓"
+                    401, 403 -> "Reached ${request.url.host}, but the key was rejected"
+                    404 -> "Reached ${request.url.host}, but no API at this path. Does the URL end in /v1?"
+                    else -> "Reached ${request.url.host}: HTTP ${r.code}"
+                }
+            }
+        }.getOrElse { e ->
+            when (e) {
+                is java.net.UnknownHostException -> "Can't resolve ${request.url.host}. Is NetBird connected?"
+                is java.net.ConnectException, is java.net.SocketTimeoutException -> "Can't reach ${request.url.host}:${request.url.port}. Is the API server on and the port open?"
+                else -> "Failed: ${e.message ?: e.javaClass.simpleName}"
+            }
+        }
+    }
+
     suspend fun parse(settings: AppSettings, text: String, now: LocalDateTime, zone: ZoneId): ParsedEntry? {
         val m = model(settings) ?: return null
         val system = """
