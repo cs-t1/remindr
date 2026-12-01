@@ -17,3 +17,5 @@ dependencyResolutionManagement {
 rootProject.name = "remindr"
 include(":app")
 include(":core")
+include(":hermes")
+include(":desktop")

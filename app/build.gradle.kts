@@ -74,6 +74,7 @@ ksp {
 
 dependencies {
     implementation(project(":core"))
+    implementation(project(":hermes"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
@@ -101,7 +102,6 @@ dependencies {
     implementation(libs.glance.material3)
     implementation(libs.health.connect)
 
-    implementation(libs.openai.java)
 
     testImplementation(libs.junit)
 }
