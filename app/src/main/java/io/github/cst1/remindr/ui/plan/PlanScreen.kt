@@ -57,6 +57,8 @@ import io.github.cst1.remindr.domain.PlanRequest
 import io.github.cst1.remindr.domain.Proposal
 import io.github.cst1.remindr.domain.ProposalKind
 import io.github.cst1.remindr.ui.common.PillTint
+import io.github.cst1.remindr.ui.common.container
+import io.github.cst1.remindr.ui.common.content
 import io.github.cst1.remindr.ui.common.describe
 import io.github.cst1.remindr.ui.common.emojiFor
 import io.github.cst1.remindr.ui.common.timeFormat
@@ -71,31 +73,22 @@ fun PlanScreen(onOpenSettings: () -> Unit = {}, quick: Pair<String, Long>? = nul
     var asking by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("Plan", fontWeight = FontWeight.Medium)
-                        Text(s.backendLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                },
-            )
-        },
-    ) { padding ->
+    Scaffold { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
+        io.github.cst1.remindr.ui.common.ScreenHeader("Plan", s.backendLabel)
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding).imePadding(),
+            modifier = Modifier.fillMaxSize(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (!s.ready) {
                 item(key = "connect") {
-                    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Connect Hermes to plan", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
-                            Text("Each button sends Hermes your calendar, to-dos, energy and sleep, and comes back with changes you can apply.", style = MaterialTheme.typography.bodyMedium)
-                            FilledTonalButton(onClick = onOpenSettings) { Text("Open settings") }
-                        }
+                    io.github.cst1.remindr.ui.common.Tile(container = PillTint.LAVENDER.container(), content = PillTint.LAVENDER.content()) {
+                        Text("Connect Hermes to plan", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium)
+                        Spacer(Modifier.size(4.dp))
+                        Text("Each button sends Hermes your calendar, to-dos, energy and sleep, and comes back with changes you can apply.", style = MaterialTheme.typography.bodyMedium)
+                        Spacer(Modifier.size(10.dp))
+                        androidx.compose.material3.Button(onClick = onOpenSettings) { Text("Open settings") }
                     }
                 }
             }
@@ -172,6 +165,7 @@ fun PlanScreen(onOpenSettings: () -> Unit = {}, quick: Pair<String, Long>? = nul
                     }
                 }
             }
+        }
         }
     }
 }

@@ -2,6 +2,13 @@ package io.github.cst1.remindr.ui.settings
 
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.Widgets
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.DirectionsTransit
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.EventAvailable
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -79,7 +86,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Tile {
-                Text("Assistant", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                io.github.cst1.remindr.ui.common.TileHeader("Assistant", androidx.compose.material.icons.Icons.Rounded.AutoAwesome, io.github.cst1.remindr.ui.common.PillTint.LAVENDER)
                 Label("Provider")
                 ChoiceRow(listOf("Off", "Hermes", "Custom"), AiProvider.entries.indexOf(s.aiProvider), { i -> set { it.copy(aiProvider = AiProvider.entries[i], aiModel = "") } })
                 when (s.aiProvider) {
@@ -99,7 +106,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
             Tile {
-                Text("Quick schedules", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                io.github.cst1.remindr.ui.common.TileHeader("Quick schedules", androidx.compose.material.icons.Icons.Rounded.EventAvailable, io.github.cst1.remindr.ui.common.PillTint.PEACH)
                 Text(
                     "Buttons in Plan. Hermes finds a free slot for each one today, this week or this month.",
                     style = MaterialTheme.typography.bodySmall,
@@ -133,7 +140,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
             Tile {
-                Text("Calendars", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                io.github.cst1.remindr.ui.common.TileHeader("Calendars", androidx.compose.material.icons.Icons.Rounded.CalendarMonth, io.github.cst1.remindr.ui.common.PillTint.SKY)
                 Text(
                     "Hermes picks the calendar for each event. Quick add also files #work into a calendar named Work.",
                     style = MaterialTheme.typography.bodySmall,
@@ -163,7 +170,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 if (calendars.isEmpty()) Text("No calendars yet. Grant calendar access, and add Google or CalDAV (DAVx⁵) accounts in Android settings.", style = MaterialTheme.typography.bodySmall)
             }
             Tile {
-                Text("Commute", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                io.github.cst1.remindr.ui.common.TileHeader("Commute", androidx.compose.material.icons.Icons.Rounded.DirectionsTransit, io.github.cst1.remindr.ui.common.PillTint.MINT)
                 Field("Home", s.commute.home, "12 rue Example, Paris") { v -> set { it.copy(commute = it.commute.copy(home = v)) } }
                 Field("Work", s.commute.work, "Office address") { v -> set { it.copy(commute = it.commute.copy(work = v)) } }
                 Field("Usual commute (min)", s.commute.defaultMinutes.toString(), "30", KeyboardType.Number) { v ->
@@ -176,7 +183,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 })
             }
             Tile {
-                Text("Notifications", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                io.github.cst1.remindr.ui.common.TileHeader("Notifications", androidx.compose.material.icons.Icons.Rounded.Notifications, io.github.cst1.remindr.ui.common.PillTint.BUTTER)
                 Toggle("Transition nudges", s.transitionNudges) { on -> set { it.copy(transitionNudges = on) } }
                 if (s.transitionNudges) {
                     Label("Minutes before")
@@ -207,7 +214,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 Toggle("Energy check-in nudges (10, 14, 18 h)", s.checkInNudges) { on -> set { it.copy(checkInNudges = on) } }
             }
             Tile {
-                Text("Home-screen widget", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                io.github.cst1.remindr.ui.common.TileHeader("Home-screen widget", androidx.compose.material.icons.Icons.Rounded.Widgets, io.github.cst1.remindr.ui.common.PillTint.ROSE)
                 Text(
                     "Today, your energy and what's next. Tap a day or the arrows to look ahead; tap the date to come back to today.",
                     style = MaterialTheme.typography.bodySmall,
@@ -229,7 +236,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }) { Text("Add quick schedule widget") }
             }
             Tile {
-                Text("Parsing", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                io.github.cst1.remindr.ui.common.TileHeader("Parsing", androidx.compose.material.icons.Icons.Rounded.TextFields, io.github.cst1.remindr.ui.common.PillTint.LAVENDER)
                 Toggle("Day before month (3/12 = 3 Dec)", s.dayFirstDates) { on -> set { it.copy(dayFirstDates = on) } }
             }
         }

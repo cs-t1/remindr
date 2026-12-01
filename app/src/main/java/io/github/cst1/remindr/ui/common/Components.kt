@@ -268,6 +268,51 @@ fun SoftCard(item: AgendaItem, onClick: () -> Unit, onToggle: (() -> Unit)? = nu
 }
 
 @Composable
+fun ScreenHeader(title: String, subtitle: String? = null, modifier: Modifier = Modifier, actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {}) {
+    Row(modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                title,
+                style = if (LocalDense.current.dense) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Medium,
+            )
+            if (subtitle != null && !LocalDense.current.dense) {
+                Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        actions()
+    }
+}
+
+@Composable
+fun TileHeader(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, tint: PillTint) {
+    Row(Modifier.padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(36.dp).clip(CircleShape).background(tint.container()), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = tint.content(), modifier = Modifier.size(20.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+fun StatTile(value: String, label: String, tint: PillTint, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        shape = MaterialTheme.shapes.large,
+        color = tint.container(),
+        contentColor = tint.content(),
+        border = if (selected) androidx.compose.foundation.BorderStroke(2.dp, tint.content()) else null,
+    ) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+            Text(value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Medium)
+            Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
 fun PillTint.container(): Color = Color(if (androidx.compose.foundation.isSystemInDarkTheme()) dark else light)
 
 @Composable

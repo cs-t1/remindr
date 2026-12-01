@@ -86,6 +86,11 @@ import io.github.cst1.remindr.domain.EnergyModel
 import io.github.cst1.remindr.ui.common.CheckCircle
 import io.github.cst1.remindr.ui.common.ChoiceRow
 import io.github.cst1.remindr.ui.common.LocalDense
+import io.github.cst1.remindr.ui.common.PillTint
+import io.github.cst1.remindr.ui.common.ScreenHeader
+import io.github.cst1.remindr.ui.common.StatTile
+import io.github.cst1.remindr.ui.common.container
+import io.github.cst1.remindr.ui.common.content
 import io.github.cst1.remindr.ui.common.SectionLabel
 import io.github.cst1.remindr.ui.common.Tile
 import io.github.cst1.remindr.ui.common.openLink
@@ -209,6 +214,7 @@ fun TasksScreen() {
     val s by vm.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     var filter by rememberSaveable { mutableStateOf<Long?>(null) }
+    var only by rememberSaveable { mutableStateOf<Int?>(null) }
     var open by remember { mutableStateOf<TaskItem?>(null) }
     var adding by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
@@ -221,13 +227,18 @@ fun TasksScreen() {
 
     Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "Tasks",
-                    modifier = Modifier.weight(1f),
-                    style = if (dense.dense) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Medium,
-                )
+            val today = LocalDate.now()
+            val counts = s.tasks.groupingBy { groupOf(it, today) }.eachCount()
+            val overdue = counts[Group.OVERDUE] ?: 0
+            ScreenHeader(
+                "Tasks",
+                when {
+                    !s.granted || s.lists.isEmpty() -> null
+                    s.tasks.isEmpty() -> "All clear"
+                    overdue > 0 -> "${s.tasks.size} open · $overdue overdue"
+                    else -> "${s.tasks.size} open"
+                },
+            ) {
                 if (s.granted && s.lists.isNotEmpty()) {
                     FilledTonalIconButton(onClick = { adding = true }) { Icon(Icons.Rounded.Add, contentDescription = "New task") }
                 }
@@ -237,7 +248,7 @@ fun TasksScreen() {
                 s.provider == null -> SetupCard()
                 !s.granted -> PermissionCard(s.provider!!, vm::refresh)
                 s.lists.isEmpty() -> Hint("No task lists yet", "In DAVx⁵, open your account, go to the CalDAV tab and tick the task lists you want on this phone.")
-                else -> TaskList(s, filter, { filter = it }, onOpen = { open = it }, onDone = vm::complete)
+                else -> TaskList(s, filter, { filter = it }, only?.let { Group.entries[it] }, { g -> only = if (only == g?.ordinal) null else g?.ordinal }, onOpen = { open = it }, onDone = vm::complete)
             }
         }
     }
@@ -254,14 +265,34 @@ fun TasksScreen() {
 }
 
 @Composable
-private fun TaskList(s: TasksState, filter: Long?, onFilter: (Long?) -> Unit, onOpen: (TaskItem) -> Unit, onDone: (TaskItem) -> Unit) {
+private fun TaskList(
+    s: TasksState,
+    filter: Long?,
+    onFilter: (Long?) -> Unit,
+    only: Group?,
+    onOnly: (Group?) -> Unit,
+    onOpen: (TaskItem) -> Unit,
+    onDone: (TaskItem) -> Unit,
+) {
     val today = LocalDate.now()
-    val shown = s.tasks.filter { filter == null || it.listId == filter }
+    val inList = s.tasks.filter { filter == null || it.listId == filter }
+    val all = inList.groupBy { groupOf(it, today) }
+    val shown = inList.filter {
+        val g = groupOf(it, today)
+        only == null || g == only || (only == Group.WEEK && g == Group.TOMORROW)
+    }
     val groups = shown.groupBy { groupOf(it, today) }.toSortedMap()
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        item(key = "stats") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StatTile("${all[Group.OVERDUE]?.size ?: 0}", "Overdue", PillTint.ROSE, only == Group.OVERDUE, { onOnly(Group.OVERDUE) }, Modifier.weight(1f))
+                StatTile("${all[Group.TODAY]?.size ?: 0}", "Today", PillTint.BUTTER, only == Group.TODAY, { onOnly(Group.TODAY) }, Modifier.weight(1f))
+                StatTile("${(all[Group.TOMORROW]?.size ?: 0) + (all[Group.WEEK]?.size ?: 0)}", "This week", PillTint.SKY, only == Group.WEEK, { onOnly(Group.WEEK) }, Modifier.weight(1f))
+            }
+        }
         if (s.lists.size > 1) {
             item(key = "filters") {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -278,7 +309,7 @@ private fun TaskList(s: TasksState, filter: Long?, onFilter: (Long?) -> Unit, on
             }
         }
         if (shown.isEmpty()) {
-            item(key = "empty") { Hint("All clear", "Nothing open in ${if (filter == null) "your task lists" else "this list"}.") }
+            item(key = "empty") { Hint("All clear", if (only != null) "Nothing ${only.label.lowercase()}." else "Nothing open in ${if (filter == null) "your task lists" else "this list"}.") }
         }
         groups.forEach { (group, tasks) ->
             item(key = "g${group.name}") { SectionLabel("${group.label} · ${tasks.size}") }
@@ -293,8 +324,13 @@ private fun TaskList(s: TasksState, filter: Long?, onFilter: (Long?) -> Unit, on
 @Composable
 private fun TaskRow(t: TaskItem, overdue: Boolean, showList: Boolean, onOpen: () -> Unit, onDone: () -> Unit) {
     var done by remember(t.key) { mutableStateOf(false) }
-    Surface(onClick = onOpen, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLowest) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Surface(
+        onClick = onOpen,
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = if (overdue) PillTint.ROSE.container().copy(alpha = 0.45f) else MaterialTheme.colorScheme.surfaceContainerLowest,
+    ) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             CheckCircle(checked = done, onClick = {
                 done = true
                 onDone()
@@ -311,7 +347,7 @@ private fun TaskRow(t: TaskItem, overdue: Boolean, showList: Boolean, onOpen: ()
                     Text(
                         sub,
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (overdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (overdue) PillTint.ROSE.content() else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -452,8 +488,8 @@ private fun AddTaskDialog(lists: List<TaskList>, initialList: Long, onDismiss: (
 private fun SetupCard() {
     val context = LocalContext.current
     Column(Modifier.padding(16.dp)) {
-        Tile {
-            Text("Bring in your CalDAV tasks", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+        Tile(container = PillTint.LAVENDER.container(), content = PillTint.LAVENDER.content()) {
+            Text("Bring in your CalDAV tasks", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium)
             Spacer(Modifier.size(4.dp))
             Text(
                 "remindr shows the task lists DAVx⁵ syncs from Nextcloud. Install OpenTasks, then in DAVx⁵ open your account and tick your task lists on the CalDAV tab.",
@@ -477,12 +513,12 @@ private fun SetupCard() {
 private fun PermissionCard(p: TaskProvider, onGranted: () -> Unit) {
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { onGranted() }
     Column(Modifier.padding(16.dp)) {
-        Tile {
-            Text("Allow access to your tasks", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+        Tile(container = PillTint.MINT.container(), content = PillTint.MINT.content()) {
+            Text("Allow access to your tasks", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium)
             Spacer(Modifier.size(4.dp))
             Text("remindr reads your ${p.label} lists and can tick tasks off or give them a date. DAVx⁵ syncs the changes back to Nextcloud.", style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.size(12.dp))
-            FilledTonalButton(onClick = { launcher.launch(arrayOf(p.read, p.write)) }) { Text("Allow") }
+            Button(onClick = { launcher.launch(arrayOf(p.read, p.write)) }) { Text("Allow") }
         }
     }
 }
