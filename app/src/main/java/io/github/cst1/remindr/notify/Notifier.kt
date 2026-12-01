@@ -460,7 +460,7 @@ object Notifications {
         runCatching { NotificationManagerCompat.from(context).notify(BRIEF_ID, n) }
     }
 
-    fun alarmPlan(context: Context, title: String, text: String) {
+    fun alarmPlan(context: Context, title: String, text: String, offerReplace: Boolean = false) {
         if (!canPost(context)) return
         val open = PendingIntent.getActivity(
             context, 10,
@@ -475,6 +475,16 @@ object Notifications {
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(open)
             .setAutoCancel(true)
+            .apply {
+                if (offerReplace) {
+                    val replace = PendingIntent.getForegroundService(
+                        context, 11,
+                        Intent(context, io.github.cst1.remindr.alarm.WakeWorkService::class.java).setAction(io.github.cst1.remindr.alarm.WakeAlarms.ACTION_PLAN_REPLACE),
+                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                    )
+                    addAction(0, "Set it for me anyway", replace)
+                }
+            }
             .build()
         runCatching { NotificationManagerCompat.from(context).notify(ALARM_PLAN_ID, n) }
     }

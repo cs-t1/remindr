@@ -79,7 +79,10 @@ class WakeAlarms(private val context: Context, private val c: AppContainer) {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
-    data class AutoAlarm(val title: String, val text: String)
+    data class AutoAlarm(val title: String, val text: String, val keptOwn: Boolean = false)
+
+    private fun isAuto(event: io.github.cst1.remindr.data.calendar.CalendarEvent): Boolean =
+        event.description?.contains(AUTO_MARK) == true && event.begin.toEpochMilli() == prefs.getLong(KEY_AUTO_AT, -1)
 
     private val planning = Mutex()
     private val _planningAlarm = MutableStateFlow(false)
@@ -101,22 +104,22 @@ class WakeAlarms(private val context: Context, private val c: AppContainer) {
         wakeUpAt(next.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())
     }
 
-    suspend fun eveningCheck() {
-        val result = planTomorrow()
-        Notifications.alarmPlan(context, result.title, result.text)
+    suspend fun eveningCheck(replaceOwn: Boolean = false) {
+        val result = planTomorrow(replaceOwn)
+        Notifications.alarmPlan(context, result.title, result.text, offerReplace = result.keptOwn)
         schedulePlan(c.settings.current())
     }
 
-    suspend fun planTomorrow(): AutoAlarm = planning.withLock {
+    suspend fun planTomorrow(replaceOwn: Boolean): AutoAlarm = planning.withLock {
         _planningAlarm.value = true
         try {
-            plan()
+            plan(replaceOwn)
         } finally {
             _planningAlarm.value = false
         }
     }
 
-    private suspend fun plan(): AutoAlarm {
+    private suspend fun plan(replaceOwn: Boolean): AutoAlarm {
         val settings = c.settings.current()
         val zone = ZoneId.systemDefault()
         val now = LocalDateTime.now()
@@ -133,20 +136,19 @@ class WakeAlarms(private val context: Context, private val c: AppContainer) {
                 location = it.location, travelMinutes = travel[it.eventId],
             )
         }
-        val autoId = prefs.getLong(KEY_AUTO_ID, -1)
-        val autoAt = prefs.getLong(KEY_AUTO_AT, -1)
         val skip = skipped()
         val pending = alarmEvents.filter { it.begin.isAfter(Instant.now()) && "${it.eventId}@${it.begin.toEpochMilli()}" !in skip }
-        pending.firstOrNull { it.eventId != autoId || it.begin.toEpochMilli() != autoAt }?.let { own ->
-            val at = own.begin.atZone(zone).toLocalDateTime()
+        val own = pending.filterNot(::isAuto).minByOrNull { it.begin }
+        val ownAt = own?.begin?.atZone(zone)?.toLocalDateTime()
+        if (ownAt != null && !replaceOwn) {
             val first = WakePlanner.firstCommitment(day, activities)
-            val late = WakePlanner.latest(day, activities, settings.commute)?.let(at::isAfter) == true
+            val late = WakePlanner.latest(day, activities, settings.commute)?.let(ownAt::isAfter) == true
             return AutoAlarm(
-                "Your ${at.format(clock)} alarm stays",
+                "Your ${ownAt.format(clock)} alarm stays",
                 if (late && first != null) "It may be too late for ${first.title} at ${first.start.format(clock)}." else "You set it yourself, so I left it alone.",
+                keptOwn = true,
             )
         }
-        val previous = pending.firstOrNull()
         val rule = WakePlanner.rule(day, now, activities, settings.commute, settings.prepMinutes)
         val hermes = c.smart.hermesReady(settings)
         val advice = if (hermes) hermesWake(settings, day, rule) else null
@@ -159,27 +161,34 @@ class WakeAlarms(private val context: Context, private val c: AppContainer) {
             else -> " · Hermes's time didn't fit, so I used your usual rule"
         }
         if (chosen == null) {
-            previous?.let { c.calendar.delete(it.eventId) }
+            if (ownAt != null) return AutoAlarm("Your ${ownAt.format(clock)} alarm stays", "Nothing is planned before noon, so there was nothing to work out.")
+            pending.forEach { c.calendar.delete(it.eventId) }
             forgetAuto()
             refresh()
             return AutoAlarm("No alarm for ${day.dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.getDefault())}", "Nothing before noon. Tap to set one yourself.")
         }
         val calendar = c.calendar.resolve("Alarms", emptyList(), settings.defaultCalendarId)
             ?: return AutoAlarm("Couldn't set an alarm", "There's no calendar remindr can write to.")
-        previous?.let { c.calendar.delete(it.eventId) }
-        val id = c.calendar.insert(
-            NewEvent(calendarId = calendar, title = "⏰ Wake up", start = chosen.at, end = chosen.at.plusMinutes(10), allDay = false, description = chosen.reason + note, alertMinutes = null),
+        pending.forEach {
+            if (it.recurring || !it.writable) prefs.edit().putStringSet(KEY_SKIP, skipped() + "${it.eventId}@${it.begin.toEpochMilli()}").apply()
+            else c.calendar.delete(it.eventId)
+        }
+        c.calendar.insert(
+            NewEvent(
+                calendarId = calendar, title = "⏰ Wake up", start = chosen.at, end = chosen.at.plusMinutes(10), allDay = false,
+                description = chosen.reason + note + "\n\n" + AUTO_MARK, alertMinutes = null,
+            ),
         )
         prefs.edit()
-            .putLong(KEY_AUTO_ID, id)
             .putLong(KEY_AUTO_AT, chosen.at.atZone(zone).toInstant().toEpochMilli())
             .putString(KEY_AUTO_NOTE, chosen.reason + note)
             .apply()
         refresh()
-        return AutoAlarm("Alarm set for ${chosen.at.format(clock)}", chosen.reason + note)
+        val was = ownAt?.takeIf { it != chosen.at }?.let { " (was ${it.format(clock)})" }.orEmpty()
+        return AutoAlarm("Alarm set for ${chosen.at.format(clock)}$was", chosen.reason + note)
     }
 
-    private fun forgetAuto() = prefs.edit().remove(KEY_AUTO_ID).remove(KEY_AUTO_AT).remove(KEY_AUTO_NOTE).apply()
+    private fun forgetAuto() = prefs.edit().remove(KEY_AUTO_AT).remove(KEY_AUTO_NOTE).apply()
 
     private suspend fun hermesWake(settings: AppSettings, day: LocalDate, rule: WakePlan?): WakePlan? {
         val client = c.smart.hermes(settings).getOrNull() ?: return null
@@ -250,10 +259,7 @@ class WakeAlarms(private val context: Context, private val c: AppContainer) {
             .filter { !it.allDay && it.begin.isAfter(now) && WakeRules.isAlarm(it.title, it.calendarName) }
             .filter { "${it.eventId}@${it.begin.toEpochMilli()}" !in skip }
             .minByOrNull { it.begin }
-            ?.let {
-                val auto = it.eventId == prefs.getLong(KEY_AUTO_ID, -1) && it.begin.toEpochMilli() == prefs.getLong(KEY_AUTO_AT, -1)
-                NextAlarm(it.eventId, it.begin, it.end, it.title, it.recurring, it.writable, prefs.getString(KEY_AUTO_NOTE, null).takeIf { auto })
-            }
+            ?.let { NextAlarm(it.eventId, it.begin, it.end, it.title, it.recurring, it.writable, prefs.getString(KEY_AUTO_NOTE, null).takeIf { _ -> isAuto(it) }) }
     }
 
     suspend fun override(alarm: NextAlarm?, at: java.time.LocalDateTime) {
@@ -319,12 +325,13 @@ class WakeAlarms(private val context: Context, private val c: AppContainer) {
         const val ACTION_STOP = "remindr.WAKE_STOP"
         const val ACTION_SNOOZE = "remindr.WAKE_SNOOZE"
         const val ACTION_PLAN = "remindr.WAKE_PLAN"
+        const val ACTION_PLAN_REPLACE = "remindr.WAKE_PLAN_REPLACE"
+        const val AUTO_MARK = "Set automatically by remindr."
         const val EXTRA_TITLE = "title"
         const val SNOOZE_MINUTES = 9L
         val LOOKAHEAD: Duration = Duration.ofDays(14)
         private const val KEY_SNOOZE = "snooze_until"
         private const val KEY_SKIP = "skip"
-        private const val KEY_AUTO_ID = "auto_event_id"
         private const val KEY_AUTO_AT = "auto_event_at"
         private const val KEY_AUTO_NOTE = "auto_event_note"
         private const val WAKE_TIMEOUT_MS = 120_000L
@@ -522,7 +529,8 @@ class WakeWorkService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val c = (application as io.github.cst1.remindr.RemindrApp).container
-        val plan = intent?.action == WakeAlarms.ACTION_PLAN
+        val replace = intent?.action == WakeAlarms.ACTION_PLAN_REPLACE
+        val plan = replace || intent?.action == WakeAlarms.ACTION_PLAN
         getSystemService<NotificationManager>()!!
             .createNotificationChannel(NotificationChannel(CHANNEL, "Alarm preparation", NotificationManager.IMPORTANCE_MIN))
         val notification = NotificationCompat.Builder(this, CHANNEL)
@@ -535,7 +543,7 @@ class WakeWorkService : Service() {
             if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE else 0,
         )
         c.scope.launch {
-            if (plan) c.wake.eveningCheck() else c.wake.fetchDigest()
+            if (plan) c.wake.eveningCheck(replaceOwn = replace) else c.wake.fetchDigest()
             stopSelf(startId)
         }
         return START_NOT_STICKY

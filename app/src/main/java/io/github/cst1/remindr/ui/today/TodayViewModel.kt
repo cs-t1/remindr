@@ -84,7 +84,7 @@ class TodayViewModel(private val c: AppContainer) : ViewModel() {
 
     fun autoAlarm() {
         viewModelScope.launch {
-            val result = c.wake.planTomorrow()
+            val result = c.wake.planTomorrow(replaceOwn = true)
             messages.tryEmit("${result.title}: ${result.text}")
             refresh()
         }
