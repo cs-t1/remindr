@@ -261,7 +261,9 @@ fun AgendaList(vm: AgendaViewModel, modifier: Modifier = Modifier, onOpen: (Agen
             DayGridPager(days, dayPager, span = 1, onOpen = onOpen, onMore = { d ->
                 mode = MODE_LIST
                 pendingJump = d
-            }, modifier = Modifier.fillMaxSize().padding(top = 8.dp), extras = extras, onFit = vm::fit)
+            }, modifier = Modifier.fillMaxSize().padding(top = 8.dp), extras = extras, onFit = vm::fit, onLegend = {
+                vm.messages.tryEmit("Side bar: your usual energy by hour. Amber high, blue medium, grey low.")
+            })
             return@Column
         }
         var drag by remember { mutableStateOf(0f) }
@@ -330,17 +332,7 @@ private fun DayPill(day: AgendaDay, selected: Boolean, onClick: () -> Unit) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(day.date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()), style = MaterialTheme.typography.labelSmall)
             Text(day.date.dayOfMonth.toString(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
-            val load = remember(day) {
-                DayLoad.level(
-                    day.items.mapNotNull { item ->
-                        val start = item.start ?: return@mapNotNull null
-                        when (item) {
-                            is AgendaItem.Event -> if (item.allDay || item.event.declined) null else io.github.cst1.remindr.domain.Block(item.title, start, item.end, item.energy)
-                            is AgendaItem.Reminder -> if (item.allDay) null else io.github.cst1.remindr.domain.Block(item.title, start, start.plusMinutes(item.reminder.durationMinutes.toLong()), item.energy)
-                        }
-                    },
-                )
-            }
+            val load = day.load
             val dark = androidx.compose.foundation.isSystemInDarkTheme()
             val on = when (load) {
                 Load.HEAVY -> if (dark) androidx.compose.ui.graphics.Color(0xFFFF8FA8) else androidx.compose.ui.graphics.Color(0xFFD84A6B)

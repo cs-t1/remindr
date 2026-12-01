@@ -114,31 +114,34 @@ class InsightsViewModel(private val c: AppContainer) : ViewModel() {
         }
     }
 
+    private var loading: kotlinx.coroutines.Job? = null
+
+    private fun refresh() {
+        loading?.cancel()
+        loading = viewModelScope.launch { reload() }
+    }
+
     private suspend fun reload() {
         val s = _state.value
         val only = s.selected.ifEmpty { null }
-        _state.update {
-            it.copy(
-                stats = c.advisor.stats(s.weeks, categorize = s.categorized, only = only),
-                shares = c.advisor.calendarShares(s.weeks, only),
-                loading = false,
-            )
-        }
+        val stats = c.advisor.stats(s.weeks, categorize = s.categorized, only = only)
+        val shares = c.advisor.calendarShares(s.weeks, only)
+        _state.update { it.copy(stats = stats, shares = shares, loading = false) }
     }
 
     fun setWeeks(w: Long) {
         _state.update { it.copy(weeks = w) }
-        viewModelScope.launch { reload() }
+        refresh()
     }
 
     fun toggleCalendar(id: Long) {
         _state.update { s -> s.copy(selected = if (id in s.selected) s.selected - id else s.selected + id) }
-        viewModelScope.launch { reload() }
+        refresh()
     }
 
     fun clearCalendars() {
         _state.update { it.copy(selected = emptySet()) }
-        viewModelScope.launch { reload() }
+        refresh()
     }
 
     fun setMetric(m: Metric) = _state.update { it.copy(metric = m) }
@@ -448,16 +451,16 @@ private fun CategoryBars(categories: List<CategoryStat>, metric: Metric) {
 private fun Heatmap(st: ScheduleStats, heat: HeatColor) {
     val (empty, strong) = heatColors(heat)
     val hours = 6..22
-    val max = st.heatmap.maxOf { row -> hours.maxOf { row[it] } }.coerceAtLeast(0.01)
+    val weeks = st.weeks.coerceAtLeast(1.0)
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         DayOfWeek.entries.forEachIndexed { d, day ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(day.getDisplayName(TextStyle.NARROW, Locale.getDefault()), Modifier.width(14.dp), style = MaterialTheme.typography.labelSmall)
                 hours.forEach { h ->
-                    val v = (st.heatmap[d][h] / max).toFloat()
+                    val v = kotlin.math.sqrt((st.heatmap[d][h] / weeks).coerceIn(0.0, 1.0)).toFloat()
                     Box(
                         Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(4.dp))
-                            .background(if (v <= 0.01f) empty else lerp(empty, strong, 0.25f + 0.75f * v)),
+                            .background(if (v <= 0.05f) empty else lerp(empty, strong, 0.15f + 0.85f * v)),
                     )
                 }
             }

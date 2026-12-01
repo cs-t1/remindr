@@ -13,10 +13,11 @@ class DayLoadTest {
     @Test
     fun weighsHoursByEnergy() {
         assertEquals(Load.FREE, DayLoad.level(emptyList()))
-        assertEquals(Load.LIGHT, DayLoad.level(listOf(block(2.0))))
-        assertEquals(Load.MODERATE, DayLoad.level(listOf(block(2.0, Energy.HIGH))))
-        assertEquals(Load.MODERATE, DayLoad.level(listOf(block(4.0))))
-        assertEquals(Load.HEAVY, DayLoad.level(listOf(block(4.0, Energy.HIGH))))
-        assertEquals(Load.MODERATE, DayLoad.level(listOf(block(6.0, Energy.LOW))))
+        assertEquals(Load.LIGHT, DayLoad.level(listOf(block(1.0))))
+        assertEquals(Load.MODERATE, DayLoad.level(listOf(block(1.0, Energy.HIGH))))
+        assertEquals(Load.MODERATE, DayLoad.level(listOf(block(2.0), block(1.0))))
+        assertEquals(Load.HEAVY, DayLoad.level(listOf(block(2.5, Energy.HIGH))))
+        assertEquals(Load.HEAVY, DayLoad.level(listOf(block(4.0))))
+        assertEquals(Load.MODERATE, DayLoad.level(listOf(block(5.0, Energy.LOW))))
     }
 }

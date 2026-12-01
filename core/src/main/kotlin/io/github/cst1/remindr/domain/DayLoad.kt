@@ -5,9 +5,10 @@ import java.time.Duration
 enum class Load(val label: String) { FREE("Free"), LIGHT("Light"), MODERATE("Moderate"), HEAVY("Heavy") }
 
 object DayLoad {
-    private const val COMFORT_HOURS = 6.0
+    private const val MODERATE_HOURS = 1.5
+    private const val HEAVY_HOURS = 3.5
 
-    fun score(blocks: List<Block>): Double = blocks.sumOf { b ->
+    fun hours(blocks: List<Block>): Double = blocks.sumOf { b ->
         val hours = Duration.between(b.start, b.end).toMinutes().coerceAtLeast(0) / 60.0
         val weight = when (b.energy) {
             Energy.LOW -> 0.6
@@ -15,14 +16,14 @@ object DayLoad {
             else -> 1.0
         }
         hours * weight
-    } / COMFORT_HOURS
+    }
 
     fun level(blocks: List<Block>): Load {
-        val s = score(blocks)
+        val h = hours(blocks)
         return when {
-            s <= 0.0 -> Load.FREE
-            s < 0.4 -> Load.LIGHT
-            s < 0.85 -> Load.MODERATE
+            h <= 0.0 -> Load.FREE
+            h < MODERATE_HOURS -> Load.LIGHT
+            h < HEAVY_HOURS -> Load.MODERATE
             else -> Load.HEAVY
         }
     }

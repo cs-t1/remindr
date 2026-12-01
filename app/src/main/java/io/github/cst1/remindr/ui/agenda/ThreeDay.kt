@@ -87,6 +87,7 @@ fun DayGridPager(
     modifier: Modifier = Modifier,
     extras: AgendaExtras? = null,
     onFit: (GapSuggestion) -> Unit = {},
+    onLegend: () -> Unit = {},
 ) {
     val base = if (LocalDense.current.dense) 40f else if (span == 1) 84f else 56f
     var hourDp by rememberSaveable { mutableFloatStateOf(base) }
@@ -115,7 +116,7 @@ fun DayGridPager(
         },
     )
     HorizontalPager(state = pager, modifier = modifier, beyondViewportPageCount = 1) { page ->
-        ThreeDay(days.drop(page).take(span), grid, onOpen = onOpen, onMore = onMore, extras = extras.takeIf { span == 1 }, onFit = onFit)
+        ThreeDay(days.drop(page).take(span), grid, onOpen = onOpen, onMore = onMore, extras = extras.takeIf { span == 1 }, onFit = onFit, onLegend = onLegend)
     }
 }
 
@@ -135,6 +136,7 @@ private fun ThreeDay(
     onMore: (LocalDate) -> Unit,
     extras: AgendaExtras?,
     onFit: (GapSuggestion) -> Unit,
+    onLegend: () -> Unit,
 ) {
     val today = LocalDate.now()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -157,7 +159,7 @@ private fun ThreeDay(
                 .sumOf { java.time.Duration.between(it.start, it.end).toMinutes() }
             Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    if (busyMinutes == 0L) "Nothing booked" else "${io.github.cst1.remindr.ui.today.hm(busyMinutes)} booked",
+                    if (busyMinutes == 0L) "Free day" else "${day?.load?.label} day · ${io.github.cst1.remindr.ui.today.hm(busyMinutes)} booked",
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -166,7 +168,7 @@ private fun ThreeDay(
                     val tint = energyTint(e)
                     Text(
                         "${e.emoji} ${e.label} energy",
-                        modifier = Modifier.clip(CircleShape).background(tint.container).padding(horizontal = 10.dp, vertical = 3.dp),
+                        modifier = Modifier.clip(CircleShape).background(tint.container).clickable { onLegend() }.padding(horizontal = 10.dp, vertical = 3.dp),
                         style = MaterialTheme.typography.labelMedium,
                         color = tint.content,
                     )
@@ -210,7 +212,7 @@ private fun ThreeDay(
             ) {
                 if (extras != null) {
                     val dark = androidx.compose.foundation.isSystemInDarkTheme()
-                    Column(Modifier.width(6.dp).clip(RoundedCornerShape(3.dp))) {
+                    Column(Modifier.width(6.dp).clip(RoundedCornerShape(3.dp)).clickable { onLegend() }) {
                         (FIRST_HOUR until LAST_HOUR).forEach { h ->
                             Box(Modifier.height(hourHeight).fillMaxWidth().background(bandColor(extras.curve.levelAt(h), dark)))
                         }

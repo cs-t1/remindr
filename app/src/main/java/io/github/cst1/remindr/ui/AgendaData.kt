@@ -35,7 +35,19 @@ sealed interface AgendaItem {
     }
 }
 
-data class AgendaDay(val date: LocalDate, val items: List<AgendaItem>)
+data class AgendaDay(val date: LocalDate, val items: List<AgendaItem>) {
+    val load: io.github.cst1.remindr.domain.Load = io.github.cst1.remindr.domain.DayLoad.level(
+        items.mapNotNull { item ->
+            when (item) {
+                is AgendaItem.Event -> if (item.allDay || item.event.declined) null else io.github.cst1.remindr.domain.Block(item.title, item.start, item.end, item.energy)
+                is AgendaItem.Reminder -> {
+                    val start = item.start ?: return@mapNotNull null
+                    io.github.cst1.remindr.domain.Block(item.title, start, start.plusMinutes(item.reminder.durationMinutes.toLong()), item.energy)
+                }
+            }
+        },
+    )
+}
 
 suspend fun AppContainer.loadAgenda(from: LocalDate, days: Int): List<AgendaDay> {
     val zone = ZoneId.systemDefault()
