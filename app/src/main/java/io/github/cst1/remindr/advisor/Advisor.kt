@@ -185,12 +185,27 @@ class Advisor(private val c: AppContainer) {
         return io.github.cst1.remindr.domain.Reality.stats(records, pairs)
     }
 
-    suspend fun stats(weeks: Long = 8, categorize: Boolean): ScheduleStats {
+    data class CalendarShare(val id: Long, val name: String, val color: Int, val hours: Double, val count: Int)
+
+    private suspend fun pastEvents(weeks: Long, only: Set<Long>?): List<io.github.cst1.remindr.data.calendar.CalendarEvent> {
         val settings = c.settings.current()
         val today = LocalDate.now()
         val from = today.minusWeeks(weeks)
-        val events = c.calendar.instances(from.atStartOfDay(zone).toInstant(), today.atStartOfDay(zone).toInstant())
-            .filter { !it.allDay && it.calendarId !in settings.hiddenCalendars }
+        return c.calendar.instances(from.atStartOfDay(zone).toInstant(), today.plusDays(1).atStartOfDay(zone).toInstant())
+            .filter { !it.allDay && it.end.isBefore(Instant.now()) && it.calendarId !in settings.hiddenCalendars }
+            .filter { only.isNullOrEmpty() || it.calendarId in only }
+    }
+
+    suspend fun calendarShares(weeks: Long, only: Set<Long>?): List<CalendarShare> =
+        pastEvents(weeks, only).groupBy { it.calendarId }.map { (id, evs) ->
+            CalendarShare(id, evs.first().calendarName, evs.first().color, evs.sumOf { Duration.between(it.begin, it.end).toMinutes() } / 60.0, evs.size)
+        }.sortedByDescending { it.hours }
+
+    suspend fun stats(weeks: Long = 8, categorize: Boolean, only: Set<Long>? = null): ScheduleStats {
+        val settings = c.settings.current()
+        val today = LocalDate.now()
+        val from = today.minusWeeks(weeks)
+        val events = pastEvents(weeks, only)
         val cache = c.db.categories().all().associate { it.titleKey to it.category }.toMutableMap()
         if (categorize) {
             val missing = events.map { it.title }.distinctBy(InsightsEngine::titleKey)

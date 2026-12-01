@@ -36,6 +36,8 @@ data class TodayState(
     val stale: Int = 0,
     val intakes: Map<io.github.cst1.remindr.domain.Intake, Int> = emptyMap(),
     val habits: List<io.github.cst1.remindr.ui.habits.HabitProgress> = emptyList(),
+    val alarm: io.github.cst1.remindr.alarm.WakeAlarms.NextAlarm? = null,
+    val alarmsOn: Boolean = true,
     val warnings: List<String> = emptyList(),
 )
 
@@ -60,6 +62,14 @@ class TodayViewModel(private val c: AppContainer) : ViewModel() {
 
     fun refresh() {
         viewModelScope.launch { load() }
+    }
+
+    fun setAlarm(at: LocalDateTime) {
+        viewModelScope.launch {
+            c.wake.override(_state.value.alarm, at)
+            messages.tryEmit("Alarm set for ${at.format(java.time.format.DateTimeFormatter.ofLocalizedTime(java.time.format.FormatStyle.SHORT))}")
+            load()
+        }
     }
 
     fun take(kind: io.github.cst1.remindr.domain.Intake) {
@@ -105,6 +115,8 @@ class TodayViewModel(private val c: AppContainer) : ViewModel() {
             freeGap = DayChecks.freeGap(blocks, now),
             focus = c.db.focus().active(),
             habits = c.habitProgress(),
+            alarm = c.wake.next(),
+            alarmsOn = settings.wakeAlarms,
             intakes = c.db.intakes().since(now.toLocalDate().atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli())
                 .groupBy { runCatching { io.github.cst1.remindr.domain.Intake.valueOf(it.kind) }.getOrNull() }
                 .filterKeys { it != null }.mapKeys { it.key!! }.mapValues { (_, v) -> v.sumOf { it.count } },

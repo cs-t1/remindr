@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -111,6 +113,11 @@ fun AgendaList(vm: AgendaViewModel, modifier: Modifier = Modifier, onOpen: (Agen
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var selected by remember { mutableStateOf(LocalDate.now()) }
+    var mode by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0) }
+    val pager = androidx.compose.foundation.pager.rememberPagerState { (days.size - 2).coerceAtLeast(1) }
+    LaunchedEffect(pager.currentPage, mode) {
+        if (mode == 1) days.getOrNull(pager.currentPage)?.let { selected = it.date }
+    }
     val indexOfDay = remember(days) {
         val map = HashMap<LocalDate, Int>()
         var i = 0
@@ -123,27 +130,62 @@ fun AgendaList(vm: AgendaViewModel, modifier: Modifier = Modifier, onOpen: (Agen
         map
     }
 
+    fun jumpTo(date: LocalDate) {
+        selected = date
+        if (mode == 1) {
+            val idx = days.indexOfFirst { it.date == date }.coerceIn(0, (days.size - 3).coerceAtLeast(0))
+            scope.launch { pager.animateScrollToPage(idx) }
+        } else {
+            val target = indexOfDay.entries.filter { !it.key.isBefore(date) }.minByOrNull { it.key }?.value
+            target?.let { scope.launch { list.animateScrollToItem(it) } }
+        }
+    }
+
     Column(modifier) {
-        if (header && !LocalDense.current.dense) {
-            Text(
-                LocalDate.now().format(DateTimeFormatter.ofPattern("MMMM yyyy")),
-                modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 8.dp),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Medium,
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = if (header) 12.dp else 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (header && !LocalDense.current.dense) {
+                Text(
+                    selected.format(DateTimeFormatter.ofPattern("MMMM yyyy")),
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Medium,
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            io.github.cst1.remindr.ui.common.ChoiceRow(
+                listOf("List", "3 days"), mode,
+                { m ->
+                    mode = m
+                    if (m == 1) {
+                        val idx = days.indexOfFirst { it.date == selected }.coerceIn(0, (days.size - 3).coerceAtLeast(0))
+                        scope.launch { pager.scrollToPage(idx) }
+                    }
+                },
+                Modifier.width(200.dp),
             )
         }
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             itemsIndexed(days.take(21), key = { _, d -> d.date.toString() }) { _, d ->
-                DayPill(d, selected = d.date == selected) {
-                    selected = d.date
-                    val target = indexOfDay.entries.filter { !it.key.isBefore(d.date) }.minByOrNull { it.key }?.value
-                    target?.let { scope.launch { list.animateScrollToItem(it) } }
-                }
+                DayPill(d, selected = if (mode == 1) d.date >= selected && d.date < selected.plusDays(3) else d.date == selected) { jumpTo(d.date) }
             }
         }
+        if (mode == 1) {
+            ThreeDayPager(days, pager, onOpen, Modifier.fillMaxSize().padding(top = 8.dp))
+            return@Column
+        }
+        var drag by remember { mutableStateOf(0f) }
         LazyColumn(
             state = list,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().pointerInput(days) {
+                detectHorizontalDragGestures(
+                    onDragStart = { drag = 0f },
+                    onHorizontalDrag = { _, dx -> drag += dx },
+                    onDragEnd = {
+                        if (kotlin.math.abs(drag) > 120f) jumpTo(selected.plusDays(if (drag < 0) 1 else -1).coerceAtLeast(LocalDate.now()))
+                    },
+                )
+            },
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {

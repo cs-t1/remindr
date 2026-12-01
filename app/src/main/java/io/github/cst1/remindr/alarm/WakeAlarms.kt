@@ -10,13 +10,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
-import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.os.VibrationEffect
-import android.os.VibratorManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.getSystemService
@@ -41,19 +38,36 @@ class WakeAlarms(private val context: Context, private val c: AppContainer) {
         context, 921, Intent(context, AlarmActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
     )
 
-    private fun pageIntent(title: String): PendingIntent {
-        val options = android.app.ActivityOptions.makeBasic().apply {
-            if (android.os.Build.VERSION.SDK_INT >= 34) {
-                setPendingIntentCreatorBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
-            }
+    data class NextAlarm(val eventId: Long, val at: Instant, val end: Instant, val title: String, val recurring: Boolean, val writable: Boolean)
+
+    private fun skipped(): Set<String> = prefs.getStringSet(KEY_SKIP, emptySet()) ?: emptySet()
+
+    suspend fun next(): NextAlarm? {
+        if (!c.settings.current().wakeAlarms) return null
+        val now = Instant.now()
+        val skip = skipped()
+        return c.calendar.instances(now.plusSeconds(30), now.plus(Duration.ofHours(48)))
+            .filter { !it.allDay && it.begin.isAfter(now.plusSeconds(30)) && WakeRules.isAlarm(it.title, it.calendarName) }
+            .filter { "${it.eventId}@${it.begin.toEpochMilli()}" !in skip }
+            .minByOrNull { it.begin }
+            ?.let { NextAlarm(it.eventId, it.begin, it.end, it.title, it.recurring, it.writable) }
+    }
+
+    suspend fun override(alarm: NextAlarm?, at: java.time.LocalDateTime) {
+        if (alarm != null && !alarm.recurring && alarm.writable) {
+            val length = Duration.between(alarm.at, alarm.end).coerceAtLeast(Duration.ofMinutes(5))
+            c.calendar.move(alarm.eventId, at, at.plus(length))
+        } else {
+            alarm?.let { prefs.edit().putStringSet(KEY_SKIP, skipped() + "${it.eventId}@${it.at.toEpochMilli()}").apply() }
+            val calId = c.calendar.resolve("Alarms", emptyList(), c.settings.current().defaultCalendarId) ?: return
+            c.calendar.insert(
+                io.github.cst1.remindr.data.calendar.NewEvent(
+                    calendarId = calId, title = "⏰ Wake up", start = at, end = at.plusMinutes(10), allDay = false, alertMinutes = null,
+                ),
+            )
         }
-        return PendingIntent.getActivity(
-            context, 922,
-            Intent(context, AlarmActivity::class.java).putExtra(EXTRA_TITLE, title).putExtra(EXTRA_RING, true)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            options.toBundle(),
-        )
+        clearSnooze()
+        refresh()
     }
 
     suspend fun refresh() {
@@ -63,15 +77,12 @@ class WakeAlarms(private val context: Context, private val c: AppContainer) {
         }
         val snoozeUntil = prefs.getLong(KEY_SNOOZE, 0)
         if (snoozeUntil > System.currentTimeMillis()) return
-        val now = Instant.now()
-        val next = c.calendar.instances(now.plusSeconds(30), now.plus(Duration.ofHours(48)))
-            .filter { !it.allDay && it.begin.isAfter(now.plusSeconds(30)) && WakeRules.isAlarm(it.title, it.calendarName) }
-            .minByOrNull { it.begin }
+        val next = next()
         if (next == null) {
             cancel()
             return
         }
-        set(next.begin.toEpochMilli(), next.title)
+        set(next.at.toEpochMilli(), next.title)
     }
 
     fun snooze(title: String, minutes: Long = SNOOZE_MINUTES) {
@@ -83,28 +94,23 @@ class WakeAlarms(private val context: Context, private val c: AppContainer) {
     fun clearSnooze() = prefs.edit().remove(KEY_SNOOZE).apply()
 
     private fun set(at: Long, title: String) {
-        alarms.setAlarmClock(AlarmManager.AlarmClockInfo(at, showIntent()), pageIntent(title))
-        alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, fireIntent(title))
+        alarms.setAlarmClock(AlarmManager.AlarmClockInfo(at, showIntent()), fireIntent(title))
     }
 
-    private fun cancel() {
-        alarms.cancel(pageIntent(""))
-        alarms.cancel(fireIntent(""))
-    }
+    private fun cancel() = alarms.cancel(fireIntent(""))
 
     companion object {
         const val ACTION_RING = "remindr.WAKE_RING"
         const val ACTION_STOP = "remindr.WAKE_STOP"
         const val ACTION_SNOOZE = "remindr.WAKE_SNOOZE"
         const val EXTRA_TITLE = "title"
-        const val EXTRA_RING = "ring"
         const val SNOOZE_MINUTES = 9L
         private const val KEY_SNOOZE = "snooze_until"
+        private const val KEY_SKIP = "skip"
     }
 }
 
 class AlarmRingService : Service() {
-    private var player: MediaPlayer? = null
     private val handler = Handler(Looper.getMainLooper())
     private var title: String = "Wake up"
     private var ringing = false
@@ -130,17 +136,35 @@ class AlarmRingService : Service() {
         ringing = true
         title = intent?.getStringExtra(WakeAlarms.EXTRA_TITLE)?.ifBlank { null } ?: "Wake up"
         c.wake.clearSnooze()
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-        startRinging()
+        val alarm = notification()
+        ServiceCompat.startForeground(this, NOTIFICATION_ID, holder(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        getSystemService<NotificationManager>()!!.notify(ALARM_ID, alarm)
         handler.postDelayed({ stopRinging() }, MAX_RING_MS)
         return START_NOT_STICKY
     }
 
+    private fun holder(): Notification {
+        val nm = getSystemService<NotificationManager>()!!
+        nm.createNotificationChannel(NotificationChannel(HOLDER_CHANNEL, "Alarm service", NotificationManager.IMPORTANCE_MIN))
+        return NotificationCompat.Builder(this, HOLDER_CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("Alarm ringing")
+            .setSilent(true)
+            .build()
+    }
+
     private fun notification(): Notification {
         val nm = getSystemService<NotificationManager>()!!
+        OLD_CHANNELS.forEach(nm::deleteNotificationChannel)
+        val sound = RingtoneManager.getActualDefaultRingtoneUri(this, RingtoneManager.TYPE_ALARM)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, "Wake-up alarms", NotificationManager.IMPORTANCE_HIGH).apply {
-                setSound(null, null)
+                setSound(sound, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 600, 400, 600)
+                setBypassDnd(true)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 description = "Alarms from events in your calendars"
             },
         )
@@ -165,45 +189,25 @@ class AlarmRingService : Service() {
             .addAction(0, "Snooze ${WakeAlarms.SNOOZE_MINUTES} min", action(WakeAlarms.ACTION_SNOOZE, 931))
             .addAction(0, "Stop", action(WakeAlarms.ACTION_STOP, 932))
             .build()
-    }
-
-    private fun startRinging() {
-        runCatching {
-            val uri = RingtoneManager.getActualDefaultRingtoneUri(this, RingtoneManager.TYPE_ALARM)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-            player = MediaPlayer().apply {
-                setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
-                setDataSource(this@AlarmRingService, uri)
-                isLooping = true
-                prepare()
-                start()
-            }
-        }
-        getSystemService<VibratorManager>()?.defaultVibrator?.vibrate(
-            VibrationEffect.createWaveform(longArrayOf(0, 600, 400, 600, 1400), 0),
-            android.os.VibrationAttributes.createForUsage(android.os.VibrationAttributes.USAGE_ALARM),
-        )
+            .apply { flags = flags or Notification.FLAG_INSISTENT }
     }
 
     private fun stopRinging() {
         ringing = false
         handler.removeCallbacksAndMessages(null)
-        runCatching { player?.stop(); player?.release() }
-        player = null
-        getSystemService<VibratorManager>()?.defaultVibrator?.cancel()
+        getSystemService<NotificationManager>()?.cancel(ALARM_ID)
         sendBroadcast(Intent(AlarmActivity.ACTION_FINISH).setPackage(packageName))
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
-    override fun onDestroy() {
-        runCatching { player?.release() }
-        super.onDestroy()
-    }
 
     companion object {
-        const val CHANNEL = "wake"
+        const val CHANNEL = "wake_ring"
+        val OLD_CHANNELS = listOf("wake", "wake_alarm")
         const val NOTIFICATION_ID = 20
+        const val ALARM_ID = 21
+        const val HOLDER_CHANNEL = "alarm_service"
         const val MAX_RING_MS = 10 * 60_000L
     }
 }

@@ -73,6 +73,7 @@ fun TodayScreen(onOpenSettings: () -> Unit, onOpenPlan: () -> Unit, request: Pai
     var openItem by remember { mutableStateOf<AgendaItem?>(null) }
     var amnesty by remember { mutableStateOf(false) }
     var habits by remember { mutableStateOf(false) }
+    var pickAlarm by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
     LaunchedEffect(sharedText) { sharedText?.let(vm.quickAdd::onText) }
@@ -90,12 +91,12 @@ fun TodayScreen(onOpenSettings: () -> Unit, onOpenPlan: () -> Unit, request: Pai
             if (twoPane) {
                 Row(Modifier.fillMaxSize()) {
                     Bento(state, Modifier.weight(1f), columns = bentoColumns, onOpenSettings, onOpenPlan,
-                        { energySheet = true }, { sleepSheet = true }, { openItem = it }, vm::toggle, showToday = false, onAmnesty = { amnesty = true }, onTake = vm::take, onHabits = { habits = true })
+                        { energySheet = true }, { sleepSheet = true }, { openItem = it }, vm::toggle, showToday = false, onAmnesty = { amnesty = true }, onTake = vm::take, onHabits = { habits = true }, onAlarm = { pickAlarm = true })
                     AgendaList(agendaVm, Modifier.weight(1f).padding(end = 16.dp), onOpen = { openItem = it })
                 }
             } else {
                 Bento(state, Modifier.fillMaxSize(), columns = 1, onOpenSettings, onOpenPlan,
-                    { energySheet = true }, { sleepSheet = true }, { openItem = it }, vm::toggle, showToday = true, onAmnesty = { amnesty = true }, onTake = vm::take, onHabits = { habits = true })
+                    { energySheet = true }, { sleepSheet = true }, { openItem = it }, vm::toggle, showToday = true, onAmnesty = { amnesty = true }, onTake = vm::take, onHabits = { habits = true }, onAlarm = { pickAlarm = true })
             }
         }
     }
@@ -103,6 +104,7 @@ fun TodayScreen(onOpenSettings: () -> Unit, onOpenPlan: () -> Unit, request: Pai
     if (energySheet) EnergySheet(onDismiss = { energySheet = false; vm.refresh() })
     if (amnesty) io.github.cst1.remindr.ui.sheets.AmnestySheet(onDismiss = { amnesty = false; vm.refresh() })
     if (habits) io.github.cst1.remindr.ui.habits.HabitsSheet(onDismiss = { habits = false; vm.refresh() })
+    if (pickAlarm) AlarmPicker(state.alarm, onDismiss = { pickAlarm = false }, onPick = { vm.setAlarm(it); pickAlarm = false })
     if (sleepSheet) SleepSheet(onDismiss = { sleepSheet = false; vm.refresh() })
     openItem?.let { ItemSheet(it, onDismiss = { openItem = null; vm.refresh(); agendaVm.refresh() }) }
 }
@@ -122,6 +124,7 @@ private fun Bento(
     onAmnesty: () -> Unit = {},
     onTake: (io.github.cst1.remindr.domain.Intake) -> Unit = {},
     onHabits: () -> Unit = {},
+    onAlarm: () -> Unit = {},
 ) {
     val full = GridItemSpan(columns * 2)
     LazyVerticalGrid(
@@ -135,6 +138,7 @@ private fun Bento(
         s.focus?.let { f -> item(span = { full }) { FocusTile(f) } }
         item { EnergyTile(s, onEnergy) }
         item { SleepTile(s, onSleep) }
+        if (s.alarmsOn) item(span = { full }) { AlarmTile(s.alarm, onAlarm) }
         item(span = { full }) { io.github.cst1.remindr.ui.common.IntakeButtons(s.intakes, onTake) }
         item(span = { GridItemSpan(columns.coerceAtLeast(1) * if (columns > 1) 1 else 2) }) { NextUpTile(s, onOpen) }
         if (s.warnings.isNotEmpty()) item(span = { full }) { HeadsUpTile(s.warnings) }
@@ -288,6 +292,52 @@ private fun NextUpTile(s: TodayState, onOpen: (AgendaItem) -> Unit) {
             )
         }
     }
+}
+
+@Composable
+private fun AlarmTile(alarm: io.github.cst1.remindr.alarm.WakeAlarms.NextAlarm?, onChange: () -> Unit) {
+    Tile(container = MaterialTheme.colorScheme.surfaceContainerLowest) {
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Text("⏰", style = MaterialTheme.typography.headlineSmall)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                if (alarm == null) {
+                    Text("No alarm set", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                    Text("Wake-up events in your calendars ring here", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    val at = alarm.at.atZone(java.time.ZoneId.systemDefault()).toLocalDateTime()
+                    val day = when (at.toLocalDate()) {
+                        LocalDate.now() -> "Today"
+                        LocalDate.now().plusDays(1) -> "Tomorrow"
+                        else -> at.toLocalDate().dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault())
+                    }
+                    Text(at.format(timeFormat), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Medium)
+                    Text("$day · ${alarm.title} · in ${hm(java.time.Duration.between(LocalDateTime.now(), at).toMinutes())}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            androidx.compose.material3.FilledTonalButton(onClick = onChange) { Text(if (alarm == null) "Set alarm" else "Change") }
+        }
+    }
+}
+
+@Composable
+private fun AlarmPicker(alarm: io.github.cst1.remindr.alarm.WakeAlarms.NextAlarm?, onDismiss: () -> Unit, onPick: (LocalDateTime) -> Unit) {
+    val current = alarm?.at?.atZone(java.time.ZoneId.systemDefault())?.toLocalDateTime()
+    val state = androidx.compose.material3.rememberTimePickerState(initialHour = current?.hour ?: 7, initialMinute = current?.minute ?: 30)
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (alarm == null) "Wake me at" else "Move this alarm to") },
+        text = { androidx.compose.material3.TimePicker(state) },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = {
+                val base = current?.toLocalDate() ?: LocalDate.now()
+                var at = base.atTime(state.hour, state.minute)
+                if (!at.isAfter(LocalDateTime.now())) at = at.plusDays(1)
+                onPick(at)
+            }) { Text("Set") }
+        },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable

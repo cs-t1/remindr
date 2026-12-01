@@ -52,12 +52,6 @@ class AlarmActivity : ComponentActivity() {
         setTurnScreenOn(true)
         ContextCompat.registerReceiver(this, finisher, IntentFilter(ACTION_FINISH), ContextCompat.RECEIVER_NOT_EXPORTED)
         val title = intent.getStringExtra(WakeAlarms.EXTRA_TITLE) ?: "Wake up"
-        if (intent.getBooleanExtra(WakeAlarms.EXTRA_RING, false) && savedInstanceState == null) {
-            ContextCompat.startForegroundService(
-                this,
-                Intent(this, AlarmRingService::class.java).setAction(WakeAlarms.ACTION_RING).putExtra(WakeAlarms.EXTRA_TITLE, title),
-            )
-        }
         setContent {
             RemindrTheme {
                 var brief by remember { mutableStateOf<Pair<String, String>?>(null) }
