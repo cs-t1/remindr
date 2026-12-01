@@ -49,6 +49,9 @@ import io.github.cst1.remindr.ui.QuickAddScaffold
 import io.github.cst1.remindr.ui.agenda.AgendaList
 import io.github.cst1.remindr.ui.agenda.AgendaViewModel
 import io.github.cst1.remindr.ui.common.LocalDense
+import io.github.cst1.remindr.ui.common.PillTint
+import io.github.cst1.remindr.ui.common.container
+import io.github.cst1.remindr.ui.common.content
 import io.github.cst1.remindr.ui.common.QuickAddBar
 import io.github.cst1.remindr.ui.common.SoftCard
 import io.github.cst1.remindr.ui.common.Tile
@@ -146,12 +149,24 @@ private fun Bento(
     ) {
         item(span = { full }) { Header(onOpenSettings, onAdd, onNotes) }
         s.focus?.let { f -> item(span = { full }) { FocusTile(f) } }
+        item(span = { full }) { NextUpTile(s, onOpen) }
         item { EnergyTile(s, onEnergy) }
         item { SleepTile(s, onSleep) }
-        if (s.alarmsOn) item(span = { full }) { AlarmTile(s.alarm, onAlarm) }
+        val now = LocalDateTime.now()
+        val after = s.nextUp?.takeIf { !it.start.isAfter(now) }?.let {
+            s.today.filterIsInstance<AgendaItem.Event>().firstOrNull { e -> !e.allDay && !e.event.declined && e.start.isAfter(now) }
+        }
+        if (after != null) item(span = { full }) { AfterTile(after, onOpen) }
         item(span = { full }) { io.github.cst1.remindr.ui.common.IntakeButtons(s.intakes, onTake) }
-        item(span = { GridItemSpan(columns.coerceAtLeast(1) * if (columns > 1) 1 else 2) }) { NextUpTile(s, onOpen) }
         if (s.warnings.isNotEmpty()) item(span = { full }) { HeadsUpTile(s.warnings) }
+        if (showToday) {
+            val later = s.today.filter { it.key != after?.key }
+            item(span = { full }) { io.github.cst1.remindr.ui.common.SectionLabel(if (later.isEmpty()) "Nothing else today" else "Later today", Modifier.padding(start = 4.dp)) }
+            items(later, key = { it.key }, span = { full }) { item ->
+                SoftCard(item, onClick = { onOpen(item) }, onToggle = (item as? AgendaItem.Reminder)?.let { r -> { onToggle(r) } })
+            }
+        }
+        if (s.alarmsOn) item(span = { full }) { AlarmTile(s.alarm, onAlarm) }
         if (s.stale > 0) item(span = { full }) {
             Tile(container = MaterialTheme.colorScheme.surfaceContainerHigh, onClick = onAmnesty) {
                 Text("${s.stale} stale to-do${if (s.stale == 1) "" else "s"}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
@@ -175,22 +190,6 @@ private fun Bento(
                             ) {
                                 Text("${h.habit.title} ${h.done}/${h.habit.perWeek}", Modifier.padding(horizontal = 12.dp, vertical = 6.dp), style = MaterialTheme.typography.labelLarge)
                             }
-                        }
-                    }
-                }
-            }
-        }
-        if (showToday) {
-            item(span = { full }) {
-                Tile {
-                    Text("Today", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.padding(4.dp))
-                    if (s.today.isEmpty()) {
-                        Text("Nothing else today. Add something below.", style = MaterialTheme.typography.bodyMedium)
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        s.today.forEach { item ->
-                            SoftCard(item, onClick = { onOpen(item) }, onToggle = (item as? AgendaItem.Reminder)?.let { r -> { onToggle(r) } })
                         }
                     }
                 }
@@ -237,7 +236,7 @@ private fun EnergyTile(s: TodayState, onClick: () -> Unit) {
 
 @Composable
 private fun SleepTile(s: TodayState, onClick: () -> Unit) {
-    Tile(container = MaterialTheme.colorScheme.primaryContainer, content = MaterialTheme.colorScheme.onPrimaryContainer, onClick = onClick) {
+    Tile(container = PillTint.MINT.container(), content = PillTint.MINT.content(), onClick = onClick) {
         val sleep = s.lastSleep
         if (LocalDense.current.dense) {
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -263,47 +262,71 @@ private fun SleepTile(s: TodayState, onClick: () -> Unit) {
 private fun NextUpTile(s: TodayState, onOpen: (AgendaItem) -> Unit) {
     val next = s.nextUp
     Tile(
-        container = MaterialTheme.colorScheme.inverseSurface,
-        content = MaterialTheme.colorScheme.inverseOnSurface,
+        container = MaterialTheme.colorScheme.primaryContainer,
+        content = MaterialTheme.colorScheme.onPrimaryContainer,
         onClick = next?.let { { onOpen(it) } },
     ) {
         if (next == null) {
-            Text("Next up", style = MaterialTheme.typography.labelLarge)
-            Text("Free for the rest of today", style = MaterialTheme.typography.titleLarge)
+            Text("Free for the rest of today", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Medium)
+            Text("Nothing else on your calendar.", style = MaterialTheme.typography.bodyMedium)
             return@Tile
         }
         val now = LocalDateTime.now()
         val started = !next.start.isAfter(now)
-        val label = if (started) "Now · until ${next.end.format(timeFormat)}" else {
-            val mins = Duration.between(now, next.start).toMinutes()
-            if (mins < 60) "Next up · in $mins min" else "Next up · ${next.start.format(timeFormat)}"
+        val minutes = if (started) Duration.between(now, next.end).toMinutes() else Duration.between(now, next.start).toMinutes()
+        Row(verticalAlignment = androidx.compose.ui.Alignment.Top) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (started) "Now · until ${next.end.format(timeFormat)}" else "Next up · ${next.start.format(timeFormat)}",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                Text(next.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Medium, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            }
+            next.meet?.let { link ->
+                Spacer(Modifier.width(8.dp))
+                io.github.cst1.remindr.ui.common.JoinButton(link, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary)
+            }
         }
-        Text(label, style = MaterialTheme.typography.labelLarge)
-        Text(next.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Medium, maxLines = 2)
-        Text(
-            listOfNotNull("${next.start.format(timeFormat)} – ${next.end.format(timeFormat)}", next.event.location).joinToString(" · "),
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        val gap = s.freeGap
-        if (!started && gap != null) {
-            Spacer(Modifier.padding(4.dp))
-            Text("${hm(gap.minutesLeft(now))} free until then", style = MaterialTheme.typography.labelLarge)
-            Spacer(Modifier.padding(2.dp))
-            LinearWavyProgressIndicator(
-                progress = { gap.elapsed(now) },
-                modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.inversePrimary,
+        Spacer(Modifier.padding(3.dp))
+        Row(verticalAlignment = androidx.compose.ui.Alignment.Bottom) {
+            Text(hm(minutes.coerceAtLeast(0)), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                listOfNotNull(if (started) "left" else "to go", next.event.location).joinToString(" · "),
+                modifier = Modifier.padding(bottom = 6.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
         }
-        if (started) {
-            val total = Duration.between(next.start, next.end).toMinutes().coerceAtLeast(1)
-            val done = Duration.between(next.start, now).toMinutes()
-            Spacer(Modifier.padding(4.dp))
+        val progress = when {
+            started -> {
+                val total = Duration.between(next.start, next.end).toMinutes().coerceAtLeast(1)
+                (Duration.between(next.start, now).toMinutes().toFloat() / total).coerceIn(0f, 1f)
+            }
+            else -> s.freeGap?.elapsed(now)
+        }
+        if (progress != null) {
+            Spacer(Modifier.padding(3.dp))
             LinearWavyProgressIndicator(
-                progress = { (done.toFloat() / total).coerceIn(0f, 1f) },
+                progress = { progress },
                 modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.inversePrimary,
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
             )
+        }
+    }
+}
+
+@Composable
+private fun AfterTile(next: AgendaItem.Event, onOpen: (AgendaItem) -> Unit) {
+    Tile(container = PillTint.PEACH.container(), content = PillTint.PEACH.content(), onClick = { onOpen(next) }) {
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Then · ${next.start.format(timeFormat)}", style = MaterialTheme.typography.labelLarge)
+                Text(next.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            }
+            next.meet?.let { link -> io.github.cst1.remindr.ui.common.JoinButton(link, PillTint.PEACH.content(), PillTint.PEACH.container()) }
         }
     }
 }

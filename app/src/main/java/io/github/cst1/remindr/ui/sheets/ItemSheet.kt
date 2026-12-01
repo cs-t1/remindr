@@ -4,6 +4,7 @@ import android.content.ContentUris
 import android.content.Intent
 import android.provider.CalendarContract
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -267,7 +268,13 @@ private fun EventDetail(item: AgendaItem.Event, onDone: () -> Unit) {
         noteText = note?.body.orEmpty()
     }
 
-    Text(e.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Medium)
+    Row(verticalAlignment = androidx.compose.ui.Alignment.Top) {
+        Text(e.title, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Medium)
+        item.meet?.let { link ->
+            androidx.compose.foundation.layout.Spacer(Modifier.width(12.dp))
+            io.github.cst1.remindr.ui.common.JoinButton(link, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary)
+        }
+    }
     Text(
         listOfNotNull(
             if (e.allDay) describe(item.start, null, true) else describe(item.start, item.end, false),
@@ -278,11 +285,8 @@ private fun EventDetail(item: AgendaItem.Event, onDone: () -> Unit) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     e.description?.let { d ->
-        val clean = io.github.cst1.remindr.domain.EnergyMarker.write(d, null)
-        if (clean.isNotBlank()) Text(clean, style = MaterialTheme.typography.bodyMedium)
-    }
-    item.meet?.let { link ->
-        io.github.cst1.remindr.ui.common.JoinButton(link, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary)
+        val clean = io.github.cst1.remindr.domain.MeetLink.stripInvite(io.github.cst1.remindr.domain.EnergyMarker.write(d, null))
+        if (!clean.isNullOrBlank()) Text(clean, style = MaterialTheme.typography.bodyMedium)
     }
     if (e.invited) {
         val replies = listOf(

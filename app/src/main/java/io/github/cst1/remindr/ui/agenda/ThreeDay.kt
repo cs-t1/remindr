@@ -61,6 +61,14 @@ import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
 import androidx.lifecycle.repeatOnLifecycle
 import java.time.Duration
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
+import io.github.cst1.remindr.domain.Block
+import io.github.cst1.remindr.domain.Energy
+import io.github.cst1.remindr.domain.GapSuggestion
+import io.github.cst1.remindr.domain.GapSuggestions
+import io.github.cst1.remindr.ui.common.emojiFor
+import io.github.cst1.remindr.ui.common.openLink
 import java.time.LocalDate
 import java.time.LocalDateTime
 
@@ -70,8 +78,17 @@ private const val MAX_HOUR_DP = 160f
 private const val LAST_HOUR = 24
 
 @Composable
-fun ThreeDayPager(days: List<AgendaDay>, pager: PagerState, onOpen: (AgendaItem) -> Unit, onMore: (LocalDate) -> Unit, modifier: Modifier = Modifier) {
-    val base = if (LocalDense.current.dense) 40f else 56f
+fun DayGridPager(
+    days: List<AgendaDay>,
+    pager: PagerState,
+    span: Int,
+    onOpen: (AgendaItem) -> Unit,
+    onMore: (LocalDate) -> Unit,
+    modifier: Modifier = Modifier,
+    extras: AgendaExtras? = null,
+    onFit: (GapSuggestion) -> Unit = {},
+) {
+    val base = if (LocalDense.current.dense) 40f else if (span == 1) 84f else 56f
     var hourDp by rememberSaveable { mutableFloatStateOf(base) }
     var offset by rememberSaveable { mutableFloatStateOf(-1f) }
     var viewport by remember { mutableFloatStateOf(0f) }
@@ -98,7 +115,7 @@ fun ThreeDayPager(days: List<AgendaDay>, pager: PagerState, onOpen: (AgendaItem)
         },
     )
     HorizontalPager(state = pager, modifier = modifier, beyondViewportPageCount = 1) { page ->
-        ThreeDay(days.drop(page).take(3), grid, onOpen = onOpen, onMore = onMore)
+        ThreeDay(days.drop(page).take(span), grid, onOpen = onOpen, onMore = onMore, extras = extras.takeIf { span == 1 }, onFit = onFit)
     }
 }
 
@@ -111,7 +128,14 @@ private class Grid(
 )
 
 @Composable
-private fun ThreeDay(window: List<AgendaDay>, grid: Grid, onOpen: (AgendaItem) -> Unit, onMore: (LocalDate) -> Unit) {
+private fun ThreeDay(
+    window: List<AgendaDay>,
+    grid: Grid,
+    onOpen: (AgendaItem) -> Unit,
+    onMore: (LocalDate) -> Unit,
+    extras: AgendaExtras?,
+    onFit: (GapSuggestion) -> Unit,
+) {
     val today = LocalDate.now()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
@@ -127,9 +151,31 @@ private fun ThreeDay(window: List<AgendaDay>, grid: Grid, onOpen: (AgendaItem) -
     val hourHeight = grid.hourHeight
     val gutter = 40.dp
     Column(Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
+        if (extras != null) {
+            val day = window.firstOrNull()
+            val busyMinutes = day?.items.orEmpty().filterIsInstance<AgendaItem.Event>().filter { !it.allDay && !it.event.declined }
+                .sumOf { java.time.Duration.between(it.start, it.end).toMinutes() }
+            Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (busyMinutes == 0L) "Nothing booked" else "${io.github.cst1.remindr.ui.today.hm(busyMinutes)} booked",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (day?.date == today) extras.energy?.let { e ->
+                    val tint = energyTint(e)
+                    Text(
+                        "${e.emoji} ${e.label} energy",
+                        modifier = Modifier.clip(CircleShape).background(tint.container).padding(horizontal = 10.dp, vertical = 3.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = tint.content,
+                    )
+                }
+            }
+        }
         val allDay = window.map { d -> d.items.filter { it.allDay || (it is AgendaItem.Reminder && it.start == null) } }
         if (allDay.any { it.isNotEmpty() }) {
-            Row(Modifier.fillMaxWidth().padding(start = gutter)) {
+            Row(Modifier.fillMaxWidth().padding(start = gutter + if (extras != null) 8.dp else 0.dp)) {
                 allDay.forEach { items ->
                     Column(Modifier.weight(1f).padding(horizontal = 2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         items.take(3).forEach { Chip(it, onOpen) }
@@ -162,6 +208,15 @@ private fun ThreeDay(window: List<AgendaDay>, grid: Grid, onOpen: (AgendaItem) -
                     .wrapContentHeight(Alignment.Top, unbounded = true)
                     .offset { IntOffset(0, -grid.offset().roundToInt()) },
             ) {
+                if (extras != null) {
+                    val dark = androidx.compose.foundation.isSystemInDarkTheme()
+                    Column(Modifier.width(6.dp).clip(RoundedCornerShape(3.dp))) {
+                        (FIRST_HOUR until LAST_HOUR).forEach { h ->
+                            Box(Modifier.height(hourHeight).fillMaxWidth().background(bandColor(extras.curve.levelAt(h), dark)))
+                        }
+                    }
+                    Spacer(Modifier.width(2.dp))
+                }
                 Column(Modifier.width(gutter)) {
                     (FIRST_HOUR until LAST_HOUR).forEach { h ->
                         Box(Modifier.height(hourHeight), contentAlignment = Alignment.TopEnd) {
@@ -170,7 +225,20 @@ private fun ThreeDay(window: List<AgendaDay>, grid: Grid, onOpen: (AgendaItem) -
                     }
                 }
                 window.forEach { day ->
-                    DayColumn(day, hourHeight, isToday = day.date == today, now = now, onOpen = onOpen, onMore = onMore, modifier = Modifier.weight(1f))
+                    val suggestions = if (extras == null || day.date.isAfter(today.plusDays(1))) emptyList() else remember(day, extras, now / 300_000) {
+                        val busy = day.items.mapNotNull { item ->
+                            val start = item.start ?: return@mapNotNull null
+                            when (item) {
+                                is AgendaItem.Event -> if (item.allDay || item.event.declined) null else Block(item.title, start, item.end)
+                                is AgendaItem.Reminder -> if (item.allDay) null else Block(item.title, start, start.plusMinutes(item.reminder.durationMinutes.toLong().coerceAtLeast(20)))
+                            }
+                        }
+                        GapSuggestions.forDay(day.date, LocalDateTime.now(), busy, extras.schedules, extras.curve)
+                    }
+                    DayColumn(
+                        day, hourHeight, isToday = day.date == today, now = now, onOpen = onOpen, onMore = onMore, modifier = Modifier.weight(1f),
+                        rich = extras != null, suggestions = suggestions, onFit = onFit,
+                    )
                 }
             }
         }
@@ -249,7 +317,25 @@ private fun ShortChip(item: AgendaItem, y: Dp, onOpen: (AgendaItem) -> Unit) {
 }
 
 @Composable
-private fun DayColumn(day: AgendaDay, hourHeight: Dp, isToday: Boolean, now: Long, onOpen: (AgendaItem) -> Unit, onMore: (LocalDate) -> Unit, modifier: Modifier) {
+private fun bandColor(level: Energy, dark: Boolean): Color = when (level) {
+    Energy.HIGH -> if (dark) Color(0xFFC79A2E) else Color(0xFFF2B93B)
+    Energy.MEDIUM -> if (dark) Color(0xFF3F7F9C) else Color(0xFF8CCBE6)
+    Energy.LOW -> if (dark) Color(0xFF3A3A44) else Color(0xFFDCDCE6)
+}
+
+@Composable
+private fun DayColumn(
+    day: AgendaDay,
+    hourHeight: Dp,
+    isToday: Boolean,
+    now: Long,
+    onOpen: (AgendaItem) -> Unit,
+    onMore: (LocalDate) -> Unit,
+    modifier: Modifier,
+    rich: Boolean = false,
+    suggestions: List<GapSuggestion> = emptyList(),
+    onFit: (GapSuggestion) -> Unit = {},
+) {
     val outline = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
     val placed = remember(day) { layout(day) }
     BoxWithConstraints(modifier.height(hourHeight * (LAST_HOUR - FIRST_HOUR)).padding(horizontal = 1.dp)) {
@@ -264,6 +350,44 @@ private fun DayColumn(day: AgendaDay, hourHeight: Dp, isToday: Boolean, now: Lon
             val (bg, fg) = when (val it = p.item) {
                 is AgendaItem.Event -> calendarTint(it.event.color).let { t -> t.container to t.content }
                 is AgendaItem.Reminder -> energyTint(it.energy).let { t -> t.container to t.content }
+            }
+            if (rich) {
+                val event = p.item as? AgendaItem.Event
+                val declined = event?.event?.declined == true
+                val shown = maxOf(height, 24.dp)
+                val tall = shown >= 44.dp
+                Row(
+                    Modifier.offset(x = width * p.lane, y = top).width(width).height(shown).padding(horizontal = 2.dp, vertical = 1.dp)
+                        .clip(RoundedCornerShape(14.dp)).background(bg.copy(alpha = if (declined) 0.45f else 1f)).clickable { onOpen(p.item) }
+                        .padding(horizontal = 10.dp, vertical = if (tall) 7.dp else 0.dp),
+                    verticalAlignment = if (tall) Alignment.Top else Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            (if (p.item is AgendaItem.Reminder) "○ " else "") + p.item.title,
+                            color = fg, style = if (tall) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium,
+                            maxLines = if (height > hourHeight * 1.5f) 2 else 1, overflow = TextOverflow.Ellipsis,
+                            textDecoration = if (declined) androidx.compose.ui.text.style.TextDecoration.LineThrough else null,
+                        )
+                        if (tall) {
+                            val time = p.item.start?.format(timeFormat).orEmpty() + (event?.let { " – ${it.end.format(timeFormat)}" } ?: "")
+                            Text(
+                                listOfNotNull(time, event?.event?.location).joinToString(" · "),
+                                color = fg.copy(alpha = 0.8f), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    val meet = event?.meet
+                    if (meet != null && !declined && p.lanes == 1 && event.end.isAfter(LocalDateTime.now())) {
+                        val context = androidx.compose.ui.platform.LocalContext.current
+                        Text(
+                            "Join",
+                            modifier = Modifier.padding(start = 6.dp).clip(CircleShape).background(fg).clickable { context.openLink(meet) }.padding(horizontal = 12.dp, vertical = if (tall) 3.dp else 1.dp),
+                            color = bg, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+                return@forEach
             }
             Column(
                 Modifier.offset(x = width * p.lane, y = top).width(width).height(height).padding(1.dp)
@@ -310,6 +434,33 @@ private fun DayColumn(day: AgendaDay, hourHeight: Dp, isToday: Boolean, now: Lon
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
+                )
+            }
+        }
+        val dash = MaterialTheme.colorScheme.outline
+        suggestions.forEach { g ->
+            val top = hourHeight * ((g.start.hour * 60 + g.start.minute) / 60f)
+            val height = (hourHeight * (g.minutes / 60f)).coerceAtLeast(26.dp)
+            Row(
+                Modifier.offset(y = top).fillMaxWidth().height(height).padding(horizontal = 2.dp, vertical = 1.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .drawBehind {
+                        drawRoundRect(
+                            color = dash,
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(14.dp.toPx()),
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(
+                                width = 1.dp.toPx(),
+                                pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx())),
+                            ),
+                        )
+                    }
+                    .clickable { onFit(g) }
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "+ ${emojiFor(g.schedule.name)} ${g.schedule.name} fits here · ${io.github.cst1.remindr.ui.today.hm(g.minutes.toLong())}",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
         }

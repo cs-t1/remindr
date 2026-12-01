@@ -135,13 +135,14 @@ fun EnergyPicker(selected: Energy?, onSelect: (Energy?) -> Unit, modifier: Modif
 }
 
 @Composable
-fun ChoiceRow(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+fun ChoiceRow(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier, compact: Boolean = false) {
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
         options.forEachIndexed { i, label ->
             ToggleButton(
                 checked = i == selected,
                 onCheckedChange = { onSelect(i) },
                 modifier = Modifier.weight(1f),
+                contentPadding = if (compact) androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp) else androidx.compose.material3.ButtonDefaults.ContentPadding,
                 shapes = when (i) {
                     0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
                     options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
@@ -265,6 +266,12 @@ fun SoftCard(item: AgendaItem, onClick: () -> Unit, onToggle: (() -> Unit)? = nu
         }
     }
 }
+
+@Composable
+fun PillTint.container(): Color = Color(if (androidx.compose.foundation.isSystemInDarkTheme()) dark else light)
+
+@Composable
+fun PillTint.content(): Color = Color(if (androidx.compose.foundation.isSystemInDarkTheme()) onDark else onLight)
 
 @Composable
 fun JoinButton(link: String, container: Color, content: Color, modifier: Modifier = Modifier) {
