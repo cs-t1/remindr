@@ -21,6 +21,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.draw.alpha
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
@@ -49,27 +52,24 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.cst1.remindr.container
+import io.github.cst1.remindr.domain.PlanHorizon
+import io.github.cst1.remindr.domain.PlanRequest
 import io.github.cst1.remindr.domain.Proposal
 import io.github.cst1.remindr.domain.ProposalKind
+import io.github.cst1.remindr.ui.common.PillTint
 import io.github.cst1.remindr.ui.common.describe
+import io.github.cst1.remindr.ui.common.emojiFor
 import io.github.cst1.remindr.ui.common.timeFormat
 
-private val quickPrompts = listOf(
-    "I slept badly",
-    "Working from home today",
-    "Lighten my afternoon",
-    "Fit my to-dos in",
-    "Plan tomorrow",
-)
-
 @Composable
-fun PlanScreen() {
+fun PlanScreen(onOpenSettings: () -> Unit = {}, quick: Pair<String, Long>? = null) {
     val c = LocalContext.current.container
     val vm: PlanViewModel = viewModel { PlanViewModel(c) }
     val s by vm.state.collectAsStateWithLifecycle()
+    LaunchedEffect(quick) { quick?.let { (name, token) -> vm.runQuick(name, token) } }
+    var horizon by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(PlanHorizon.TODAY) }
+    var asking by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
-    val list = rememberLazyListState()
-    LaunchedEffect(s.messages.size) { if (s.messages.isNotEmpty()) list.animateScrollToItem(s.messages.lastIndex) }
 
     Scaffold(
         topBar = {
@@ -80,79 +80,96 @@ fun PlanScreen() {
                         Text(s.backendLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 },
-                actions = {
-                    if (s.backendShort == "Hermes") {
-                        TextButton(onClick = vm::refreshTravel, enabled = !s.busy && s.ready) { Text("Travel") }
-                        TextButton(onClick = vm::syncTasks, enabled = !s.busy && s.ready) { Text("Sync tasks") }
-                    }
-                },
             )
         },
-        bottomBar = {
-            Column(Modifier.imePadding().padding(horizontal = 16.dp, vertical = 10.dp)) {
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    quickPrompts.forEach { p -> AssistChip(onClick = { vm.send(p) }, label = { Text(p) }, shape = CircleShape, enabled = !s.busy) }
-                }
-                Spacer(Modifier.size(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextField(
-                        value = input,
-                        onValueChange = { input = it },
-                        modifier = Modifier.weight(1f),
-                        placeholder = { Text("Tell ${s.backendShort} about today…") },
-                        shape = RoundedCornerShape(28.dp),
-                        maxLines = 4,
-                        colors = TextFieldDefaults.colors(
-                            focusedIndicatorColor = Color.Transparent,
-                            unfocusedIndicatorColor = Color.Transparent,
-                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        ),
-                    )
-                    Spacer(Modifier.size(8.dp))
-                    if (s.busy) {
-                        LoadingIndicator(Modifier.size(48.dp))
-                    } else {
-                        FilledIconButton(
-                            onClick = { vm.send(input); input = "" },
-                            enabled = input.isNotBlank() && s.ready,
-                            modifier = Modifier.size(48.dp),
-                        ) { Icon(Icons.AutoMirrored.Rounded.Send, "Send") }
-                    }
-                }
-            }
-        },
     ) { padding ->
-        if (s.messages.isEmpty()) {
-            Box(Modifier.fillMaxSize().padding(padding).padding(32.dp), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Plan your day together", style = MaterialTheme.typography.headlineSmall)
-                    Spacer(Modifier.size(8.dp))
-                    Text(
-                        if (s.ready) "Say how you feel or what changed. ${s.backendShort} sees today's calendar, to-dos, energy, sleep and commute, and proposes changes you can apply."
-                        else "Connect Hermes (or your own server) in settings first.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
         LazyColumn(
-            state = list,
-            modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxSize().padding(padding).imePadding(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            items(s.messages, key = { it.id }) { m -> MessageRow(m, onApply = { vm.apply(m.id, it) }) }
-            if (s.busy) item(key = "working") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Surface(shape = RoundedCornerShape(22.dp, 22.dp, 22.dp, 6.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest) {
-                        Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            LoadingIndicator(Modifier.size(24.dp))
-                            Text("  ${s.backendShort} · ${s.status ?: "thinking"}", style = MaterialTheme.typography.bodyMedium)
+            if (!s.ready) {
+                item(key = "connect") {
+                    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Connect Hermes to plan", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                            Text("Each button sends Hermes your calendar, to-dos, energy and sleep, and comes back with changes you can apply.", style = MaterialTheme.typography.bodyMedium)
+                            FilledTonalButton(onClick = onOpenSettings) { Text("Open settings") }
                         }
                     }
-                    s.control?.let { ctl -> ControlCard(ctl, vm::answer) }
+                }
+            }
+            if (s.busy) {
+                item(key = "working") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            LoadingIndicator(Modifier.size(28.dp))
+                            Text("  ${s.backendShort} · ${s.status ?: "thinking"}", style = MaterialTheme.typography.bodyMedium)
+                        }
+                        s.control?.let { ctl -> ControlCard(ctl, vm::answer) }
+                    }
+                }
+            }
+            items(s.results, key = { it.id }) { r -> ResultCard(r, onApply = { vm.apply(r.id, it) }, onApplyAll = { vm.applyAll(r.id) }, onDismiss = { vm.dismiss(r.id) }) }
+            item(key = "quick") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Quick schedules", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                    val horizons = listOf(PlanHorizon.TODAY, PlanHorizon.WEEK, PlanHorizon.MONTH)
+                    io.github.cst1.remindr.ui.common.ChoiceRow(horizons.map { it.label }, horizons.indexOf(horizon).coerceAtLeast(0), { horizon = horizons[it] })
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        s.quickSchedules.forEachIndexed { i, q ->
+                            Pill(q.name, q.summary, enabled = s.ready && !s.busy, emoji = emojiFor(q.name), tint = PillTint.entries[i % PillTint.entries.size]) {
+                                vm.run(PlanRequest.Schedule(q, horizon))
+                            }
+                        }
+                        Pill("Edit", null, enabled = true, emoji = "✏️", onClick = onOpenSettings)
+                    }
+                }
+            }
+            item(key = "shape") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Shape the day", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val on = s.ready && !s.busy
+                        Pill("Organize today", null, on, "☀️", PillTint.BUTTER) { vm.run(PlanRequest.Organize(PlanHorizon.TODAY)) }
+                        Pill("Organize tomorrow", null, on, "🌅", PillTint.PEACH) { vm.run(PlanRequest.Organize(PlanHorizon.TOMORROW)) }
+                        Pill("Organize the week", null, on, "🗓️", PillTint.SKY) { vm.run(PlanRequest.Organize(PlanHorizon.WEEK)) }
+                        Pill("Offload today", null, on, "🪶", PillTint.MINT) { vm.run(PlanRequest.Offload) }
+                        Pill("Load today more", null, on, "⚡", PillTint.ROSE) { vm.run(PlanRequest.LoadMore) }
+                        if (s.hermes) {
+                            Pill("Travel times", null, on, "🚆") { vm.refreshTravel() }
+                            Pill("Sync Hermes tasks", null, on, "🔄") { vm.syncTasks() }
+                        }
+                        Pill("Something else…", null, s.ready, "💬") { asking = !asking }
+                    }
+                    if (asking) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextField(
+                                value = input,
+                                onValueChange = { input = it },
+                                modifier = Modifier.weight(1f),
+                                placeholder = { Text("Add dentist Tuesday 3pm, slept badly…") },
+                                shape = RoundedCornerShape(28.dp),
+                                maxLines = 4,
+                                colors = TextFieldDefaults.colors(
+                                    focusedIndicatorColor = Color.Transparent,
+                                    unfocusedIndicatorColor = Color.Transparent,
+                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                ),
+                            )
+                            Spacer(Modifier.size(8.dp))
+                            FilledIconButton(
+                                onClick = {
+                                    vm.run(PlanRequest.Custom(input.trim()))
+                                    input = ""
+                                    asking = false
+                                },
+                                enabled = input.isNotBlank() && !s.busy,
+                                modifier = Modifier.size(48.dp),
+                            ) { Icon(Icons.AutoMirrored.Rounded.Send, "Send") }
+                        }
+                    }
                 }
             }
         }
@@ -160,20 +177,44 @@ fun PlanScreen() {
 }
 
 @Composable
-private fun MessageRow(m: ChatMessage, onApply: (Int) -> Unit) {
-    if (m.fromUser) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            Surface(shape = RoundedCornerShape(22.dp, 22.dp, 6.dp, 22.dp), color = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary) {
-                Text(m.text, Modifier.padding(horizontal = 14.dp, vertical = 10.dp).widthIn(max = 300.dp))
+private fun Pill(title: String, detail: String?, enabled: Boolean, emoji: String? = null, tint: PillTint? = null, onClick: () -> Unit) {
+    val dark = androidx.compose.foundation.isSystemInDarkTheme()
+    val bg = tint?.let { Color(if (dark) it.dark else it.light) } ?: Color.Transparent
+    val fg = tint?.let { Color(if (dark) it.onDark else it.onLight) } ?: MaterialTheme.colorScheme.onSurface
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(22.dp),
+        color = bg,
+        contentColor = fg,
+        border = if (tint == null) androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+        modifier = Modifier.alpha(if (enabled) 1f else 0.5f),
+    ) {
+        Row(Modifier.padding(start = 12.dp, end = 16.dp, top = if (detail == null) 10.dp else 8.dp, bottom = if (detail == null) 10.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            emoji?.let { Text(it, style = MaterialTheme.typography.titleMedium); Spacer(Modifier.size(8.dp)) }
+            Column {
+                Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                detail?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = fg.copy(alpha = 0.75f)) }
             }
         }
-        return
     }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Surface(shape = RoundedCornerShape(22.dp, 22.dp, 22.dp, 6.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest) {
-            Text(m.text, Modifier.padding(horizontal = 14.dp, vertical = 10.dp), color = if (m.error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+}
+
+@Composable
+private fun ResultCard(r: PlanResult, onApply: (Int) -> Unit, onApplyAll: () -> Unit, onDismiss: () -> Unit) {
+    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(r.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                if (r.proposals.indices.count { it !in r.applied } > 1) TextButton(onClick = onApplyAll) { Text("Apply all") }
+                androidx.compose.material3.IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, "Dismiss") }
+            }
+            Column(Modifier.padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (r.text.isNotBlank()) Text(r.text, style = MaterialTheme.typography.bodyMedium, color = if (r.error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+                if (r.proposals.isEmpty() && !r.error && r.context != null) Text("No changes suggested.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                r.proposals.forEachIndexed { i, p -> ProposalCard(p, applied = i in r.applied, onApply = { onApply(i) }) }
+            }
         }
-        m.proposals.forEachIndexed { i, p -> ProposalCard(p, applied = i in m.applied, onApply = { onApply(i) }) }
     }
 }
 

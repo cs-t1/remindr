@@ -2,6 +2,8 @@
     <string name="app_name">remindr</string>
     <string name="widget_agenda">Agenda</string>
     <string name="widget_agenda_description">Today, your energy, and what\'s next</string>
+    <string name="widget_quick">Quick schedule</string>
+    <string name="widget_quick_description">One tap asks Hermes to fit a session into today</string>
     <string name="shortcut_add">Add</string>
     <string name="shortcut_add_long">Add event, reminder or note</string>
     <string name="shortcut_voice">Voice add</string>

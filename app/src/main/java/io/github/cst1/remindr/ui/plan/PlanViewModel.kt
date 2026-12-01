@@ -12,9 +12,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-data class ChatMessage(
+data class PlanResult(
     val id: Int,
-    val fromUser: Boolean,
+    val title: String,
     val text: String,
     val proposals: List<Proposal> = emptyList(),
     val applied: Set<Int> = emptySet(),
@@ -23,13 +23,15 @@ data class ChatMessage(
 )
 
 data class PlanState(
-    val messages: List<ChatMessage> = emptyList(),
+    val results: List<PlanResult> = emptyList(),
     val busy: Boolean = false,
     val ready: Boolean = false,
+    val hermes: Boolean = false,
     val backendLabel: String = "",
     val backendShort: String = "your planner",
     val status: String? = null,
     val control: io.github.cst1.remindr.ai.RunControl? = null,
+    val quickSchedules: List<io.github.cst1.remindr.domain.QuickSchedule> = emptyList(),
 )
 
 class PlanViewModel(private val c: AppContainer) : ViewModel() {
@@ -57,41 +59,69 @@ class PlanViewModel(private val c: AppContainer) : ViewModel() {
                     AiProvider.OFF -> Triple("No assistant connected", "your planner", false)
                     else -> Triple(s.aiProvider.label, s.aiProvider.label.substringBefore(' '), true)
                 }
-                _state.update { it.copy(backendLabel = label, backendShort = short, ready = ready) }
+                _state.update {
+                    it.copy(backendLabel = label, backendShort = short, ready = ready, hermes = s.aiProvider == AiProvider.HERMES, quickSchedules = s.quickSchedules)
+                }
             }
         }
     }
 
-    fun send(text: String) {
-        if (text.isBlank() || _state.value.busy) return
-        val user = ChatMessage(nextId++, true, text.trim())
-        _state.update { it.copy(messages = it.messages + user, busy = true) }
+    private fun finish(result: PlanResult) {
+        _state.update { it.copy(results = (listOf(result) + it.results).take(6), busy = false, status = null, control = null) }
+    }
+
+    fun run(request: io.github.cst1.remindr.domain.PlanRequest) {
+        if (_state.value.busy) return
+        if (!_state.value.ready) {
+            finish(PlanResult(nextId++, request.title, "Connect Hermes in settings first, then tap this again.", error = true))
+            return
+        }
+        _state.update { it.copy(busy = true, status = request.title) }
         viewModelScope.launch {
-            val reply = runCatching { ask(text.trim()) }.getOrElse {
+            val result = runCatching { ask(request) }.getOrElse {
                 android.util.Log.e("remindr", "Plan", it)
-                ChatMessage(nextId++, false, "Couldn't reach your planner: ${io.github.cst1.remindr.ai.explain(it)}", error = true)
+                PlanResult(nextId++, request.title, "Couldn't reach your planner: ${io.github.cst1.remindr.ai.explain(it)}", error = true)
             }
-            _state.update { it.copy(messages = it.messages + reply, busy = false, status = null, control = null) }
+            finish(result)
         }
     }
 
-    private suspend fun ask(text: String): ChatMessage {
+    private suspend fun ask(request: io.github.cst1.remindr.domain.PlanRequest): PlanResult {
         val settings = c.settings.current()
-        val ctx = c.advisor.context(text)
+        val ctx = c.advisor.context(request.prompt, request.days)
         if (settings.aiProvider == AiProvider.HERMES) {
             val hermes = c.smart.hermes(settings).getOrThrow()
             active = hermes
             val r = hermes.sendWithApprovals(
-                text, ctx,
+                request.prompt, ctx,
                 onControl = { ctl -> _state.update { it.copy(control = ctl) } },
                 onStatus = { st -> _state.update { it.copy(status = st) } },
             )
             active = null
-            return ChatMessage(nextId++, false, r.text.ifBlank { "Done." }, r.proposals, context = ctx)
+            return PlanResult(nextId++, request.title, r.text, r.proposals, context = ctx)
         }
         val advice = c.smart.advise(settings, ctx) ?: error("no answer")
-        val body = advice.summary.ifBlank { if (advice.proposals.isEmpty()) "Your day already works. Nothing to change." else "Here's what I'd change:" }
-        return ChatMessage(nextId++, false, body, advice.proposals, context = ctx)
+        return PlanResult(nextId++, request.title, advice.summary, advice.proposals, context = ctx)
+    }
+
+    private var lastQuick = 0L
+
+    fun runQuick(name: String, token: Long) {
+        if (token == lastQuick) return
+        lastQuick = token
+        viewModelScope.launch {
+            val q = c.settings.current().quickSchedules.firstOrNull { it.name == name } ?: return@launch
+            run(io.github.cst1.remindr.domain.PlanRequest.Schedule(q, io.github.cst1.remindr.domain.PlanHorizon.TODAY))
+        }
+    }
+
+    fun dismiss(id: Int) {
+        _state.update { s -> s.copy(results = s.results.filterNot { it.id == id }) }
+    }
+
+    fun applyAll(id: Int) {
+        val r = _state.value.results.firstOrNull { it.id == id } ?: return
+        r.proposals.indices.filter { it !in r.applied }.forEach { apply(id, it) }
     }
 
     fun refreshTravel() {
@@ -104,10 +134,10 @@ class PlanViewModel(private val c: AppContainer) : ViewModel() {
                     onControl = { ctl -> _state.update { it.copy(control = ctl) } },
                     onStatus = { st -> _state.update { it.copy(status = st) } },
                 )
-                ChatMessage(nextId++, false, if (n == 0) "No trips to estimate in the next 36 hours." else "Updated travel times for $n trips. Leave-by nudges now use them.")
-            }.getOrElse { ChatMessage(nextId++, false, "Couldn't estimate travel: ${io.github.cst1.remindr.ai.explain(it)}", error = true) }
+                PlanResult(nextId++, "Travel times", if (n == 0) "No trips to estimate in the next 36 hours." else "Updated travel times for $n trips. Leave-by nudges now use them.")
+            }.getOrElse { PlanResult(nextId++, "Travel times", "Couldn't estimate travel: ${io.github.cst1.remindr.ai.explain(it)}", error = true) }
             active = null
-            _state.update { it.copy(messages = it.messages + msg, busy = false, status = null, control = null) }
+            finish(msg)
         }
     }
 
@@ -125,21 +155,21 @@ class PlanViewModel(private val c: AppContainer) : ViewModel() {
                     onStatus = { st -> _state.update { it.copy(status = st) } },
                 )
                 val (added, closed) = c.actions.applyHermesTasks(tasks)
-                ChatMessage(nextId++, false, "Synced ${tasks.size} Hermes tasks: $added new to-dos, $closed ticked off.")
-            }.getOrElse { ChatMessage(nextId++, false, "Couldn't sync tasks: ${io.github.cst1.remindr.ai.explain(it)}", error = true) }
+                PlanResult(nextId++, "Hermes tasks", "Synced ${tasks.size} Hermes tasks: $added new to-dos, $closed ticked off.")
+            }.getOrElse { PlanResult(nextId++, "Hermes tasks", "Couldn't sync tasks: ${io.github.cst1.remindr.ai.explain(it)}", error = true) }
             active = null
-            _state.update { it.copy(messages = it.messages + msg, busy = false, status = null, control = null) }
+            finish(msg)
         }
     }
 
-    fun apply(messageId: Int, index: Int) {
-        val m = _state.value.messages.firstOrNull { it.id == messageId } ?: return
-        val p = m.proposals.getOrNull(index) ?: return
-        val ctx = m.context ?: return
+    fun apply(resultId: Int, index: Int) {
+        val r = _state.value.results.firstOrNull { it.id == resultId } ?: return
+        val p = r.proposals.getOrNull(index) ?: return
+        val ctx = r.context ?: return
         viewModelScope.launch {
             runCatching { c.advisor.apply(p, ctx) }
             _state.update { s ->
-                s.copy(messages = s.messages.map { if (it.id == messageId) it.copy(applied = it.applied + index) else it })
+                s.copy(results = s.results.map { if (it.id == resultId) it.copy(applied = it.applied + index) else it })
             }
         }
     }

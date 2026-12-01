@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.StickyNote2
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -63,7 +64,7 @@ import java.time.format.TextStyle
 import java.util.Locale
 
 @Composable
-fun TodayScreen(onOpenSettings: () -> Unit, onOpenPlan: () -> Unit, request: Pair<String, Long>?, sharedText: String?) {
+fun TodayScreen(onOpenSettings: () -> Unit, onOpenPlan: () -> Unit, request: Pair<String, Long>?, sharedText: String?, onOpenNotes: () -> Unit = {}) {
     val c = LocalContext.current.container
     val vm: TodayViewModel = viewModel { TodayViewModel(c) }
     val agendaVm: AgendaViewModel = viewModel { AgendaViewModel(c) }
@@ -98,12 +99,12 @@ fun TodayScreen(onOpenSettings: () -> Unit, onOpenPlan: () -> Unit, request: Pai
             if (twoPane) {
                 Row(Modifier.fillMaxSize()) {
                     Bento(state, Modifier.weight(1f), columns = bentoColumns, onOpenSettings, onOpenPlan,
-                        { energySheet = true }, { sleepSheet = true }, { openItem = it }, vm::toggle, showToday = false, onAmnesty = { amnesty = true }, onTake = vm::take, onHabits = { habits = true }, onAlarm = { pickAlarm = true }, onAdd = { adding.value = !adding.value })
+                        { energySheet = true }, { sleepSheet = true }, { openItem = it }, vm::toggle, showToday = false, onAmnesty = { amnesty = true }, onTake = vm::take, onHabits = { habits = true }, onAlarm = { pickAlarm = true }, onAdd = { adding.value = !adding.value }, onNotes = onOpenNotes)
                     AgendaList(agendaVm, Modifier.weight(1f).padding(end = 16.dp), onOpen = { openItem = it })
                 }
             } else {
                 Bento(state, Modifier.fillMaxSize(), columns = 1, onOpenSettings, onOpenPlan,
-                    { energySheet = true }, { sleepSheet = true }, { openItem = it }, vm::toggle, showToday = true, onAmnesty = { amnesty = true }, onTake = vm::take, onHabits = { habits = true }, onAlarm = { pickAlarm = true }, onAdd = { adding.value = !adding.value })
+                    { energySheet = true }, { sleepSheet = true }, { openItem = it }, vm::toggle, showToday = true, onAmnesty = { amnesty = true }, onTake = vm::take, onHabits = { habits = true }, onAlarm = { pickAlarm = true }, onAdd = { adding.value = !adding.value }, onNotes = onOpenNotes)
             }
         }
     }
@@ -133,6 +134,7 @@ private fun Bento(
     onHabits: () -> Unit = {},
     onAlarm: () -> Unit = {},
     onAdd: () -> Unit = {},
+    onNotes: () -> Unit = {},
 ) {
     val full = GridItemSpan(columns * 2)
     LazyVerticalGrid(
@@ -142,7 +144,7 @@ private fun Bento(
         verticalArrangement = Arrangement.spacedBy(LocalDense.current.gap),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(LocalDense.current.gutter),
     ) {
-        item(span = { full }) { Header(onOpenSettings, onAdd) }
+        item(span = { full }) { Header(onOpenSettings, onAdd, onNotes) }
         s.focus?.let { f -> item(span = { full }) { FocusTile(f) } }
         item { EnergyTile(s, onEnergy) }
         item { SleepTile(s, onSleep) }
@@ -198,7 +200,7 @@ private fun Bento(
 }
 
 @Composable
-private fun Header(onOpenSettings: () -> Unit, onAdd: () -> Unit) {
+private fun Header(onOpenSettings: () -> Unit, onAdd: () -> Unit, onNotes: () -> Unit) {
     val today = LocalDate.now()
     Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
         Text(today.dayOfMonth.toString(), style = if (LocalDense.current.dense) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary)
@@ -210,6 +212,7 @@ private fun Header(onOpenSettings: () -> Unit, onAdd: () -> Unit) {
         if (!LocalDense.current.dense) {
             androidx.compose.material3.FilledTonalIconButton(onClick = onAdd) { Icon(Icons.Rounded.Add, contentDescription = "New") }
         }
+        IconButton(onClick = onNotes) { Icon(Icons.Rounded.StickyNote2, contentDescription = "Notes") }
         IconButton(onClick = onOpenSettings) { Icon(Icons.Rounded.Settings, contentDescription = "Settings") }
     }
 }

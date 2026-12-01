@@ -13,7 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Insights
-import androidx.compose.material.icons.rounded.StickyNote2
+import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -48,6 +48,7 @@ class MainActivity : ComponentActivity() {
     private var shared by mutableStateOf<String?>(null)
     private var startTab by mutableStateOf<String?>(null)
     private var request by mutableStateOf<Pair<String, Long>?>(null)
+    private var quick by mutableStateOf<Pair<String, Long>?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -55,7 +56,7 @@ class MainActivity : ComponentActivity() {
         handle(intent)
         setContent {
             RemindrTheme {
-                Root(shared, startTab, request)
+                Root(shared, startTab, request, quick)
             }
         }
     }
@@ -69,6 +70,11 @@ class MainActivity : ComponentActivity() {
         intent ?: return
         if (intent.action == Intent.ACTION_SEND) shared = intent.getStringExtra(Intent.EXTRA_TEXT)
         intent.getStringExtra(EXTRA_TAB)?.let { startTab = it }
+        intent.getStringExtra(EXTRA_QUICK_SCHEDULE)?.let {
+            startTab = Tab.Plan.route
+            quick = it to System.nanoTime()
+            intent.removeExtra(EXTRA_QUICK_SCHEDULE)
+        }
         val req = intent.getStringExtra(EXTRA_REQUEST) ?: if (intent.getBooleanExtra(EXTRA_QUICK_ADD, false)) REQUEST_QUICK_ADD else null
         if (req != null) {
             startTab = Tab.Today.route
@@ -82,6 +88,7 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_QUICK_ADD = "quick_add"
         const val EXTRA_TAB = "tab"
         const val EXTRA_REQUEST = "request"
+        const val EXTRA_QUICK_SCHEDULE = "quick_schedule"
         const val REQUEST_QUICK_ADD = "quick_add"
         const val REQUEST_VOICE = "voice"
         const val REQUEST_ENERGY = "energy"
@@ -94,12 +101,12 @@ enum class Tab(val route: String, val label: String, val icon: ImageVector) {
     Today("today", "Today", Icons.Rounded.WbSunny),
     Agenda("agenda", "Agenda", Icons.Rounded.CalendarMonth),
     Plan("plan", "Plan", Icons.Rounded.AutoAwesome),
-    Notes("notes", "Notes", Icons.Rounded.StickyNote2),
+    Tasks("tasks", "Tasks", Icons.Rounded.TaskAlt),
     Insights("insights", "Insights", Icons.Rounded.Insights),
 }
 
 @Composable
-private fun Root(shared: String?, startTab: String?, request: Pair<String, Long>?) {
+private fun Root(shared: String?, startTab: String?, request: Pair<String, Long>?, quick: Pair<String, Long>?) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         io.github.cst1.remindr.notify.CalendarWatch.ensure(context)
@@ -121,8 +128,27 @@ private fun Root(shared: String?, startTab: String?, request: Pair<String, Long>
     var tab by rememberSaveable { mutableStateOf(Tab.Today.route) }
     var settings by rememberSaveable { mutableStateOf(false) }
     var focusOpen by rememberSaveable { mutableStateOf(false) }
+    var notesOpen by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(request) { if (request?.first == MainActivity.REQUEST_FOCUS) focusOpen = true }
-    LaunchedEffect(startTab) { startTab?.let { tab = it; nav.navigate(it) { launchSingleTop = true } } }
+    fun go(route: String) {
+        tab = route
+        if (route == Tab.Today.route) {
+            nav.popBackStack(Tab.Today.route, inclusive = false, saveState = true)
+        } else {
+            nav.navigate(route) {
+                popUpTo(Tab.Today.route) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
+    }
+    LaunchedEffect(startTab, quick, request) {
+        if (startTab != null && request?.first != MainActivity.REQUEST_FOCUS) {
+            settings = false
+            notesOpen = false
+        }
+        startTab?.let(::go)
+    }
 
     val type = if (dense) NavigationSuiteType.ShortNavigationBarCompact
     else NavigationSuiteScaffoldDefaults.navigationSuiteType(adaptive)
@@ -138,6 +164,11 @@ private fun Root(shared: String?, startTab: String?, request: Pair<String, Long>
             SettingsScreen(onBack = { settings = false })
             return@CompositionLocalProvider
         }
+        if (notesOpen) {
+            androidx.activity.compose.BackHandler { notesOpen = false }
+            NotesScreen()
+            return@CompositionLocalProvider
+        }
         NavigationSuiteScaffold(
             navigationSuiteType = type,
             navigationItems = {
@@ -145,14 +176,7 @@ private fun Root(shared: String?, startTab: String?, request: Pair<String, Long>
                     NavigationSuiteItem(
                         navigationSuiteType = type,
                         selected = tab == t.route,
-                        onClick = {
-                            tab = t.route
-                            nav.navigate(t.route) {
-                                popUpTo(Tab.Today.route) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
+                        onClick = { go(t.route) },
                         icon = { Icon(t.icon, contentDescription = t.label) },
                         label = if (dense) null else ({ Text(t.label) }),
                     )
@@ -163,14 +187,15 @@ private fun Root(shared: String?, startTab: String?, request: Pair<String, Long>
                 composable(Tab.Today.route) {
                     TodayScreen(
                         onOpenSettings = { settings = true },
-                        onOpenPlan = { tab = Tab.Plan.route; nav.navigate(Tab.Plan.route) { launchSingleTop = true } },
+                        onOpenNotes = { notesOpen = true },
+                        onOpenPlan = { go(Tab.Plan.route) },
                         request = request,
                         sharedText = shared,
                     )
                 }
                 composable(Tab.Agenda.route) { AgendaScreen(sharedText = null) }
-                composable(Tab.Plan.route) { PlanScreen() }
-                composable(Tab.Notes.route) { NotesScreen() }
+                composable(Tab.Plan.route) { PlanScreen(onOpenSettings = { settings = true }, quick = quick) }
+                composable(Tab.Tasks.route) { io.github.cst1.remindr.ui.tasks.TasksScreen() }
                 composable(Tab.Insights.route) { InsightsScreen() }
             }
         }

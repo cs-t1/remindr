@@ -50,6 +50,7 @@ data class AppSettings(
     val intakeCalendarId: Long? = null,
     val hermesUrl: String = "",
     val hermesConversation: String = "remindr-planning",
+    val quickSchedules: List<io.github.cst1.remindr.domain.QuickSchedule> = io.github.cst1.remindr.domain.QuickSchedule.DEFAULTS,
 )
 
 class SettingsStore(private val context: Context) {
@@ -75,6 +76,7 @@ class SettingsStore(private val context: Context) {
         val intakeCalendar = longPreferencesKey("intake_calendar")
         val hermesUrl = stringPreferencesKey("hermes_url")
         val hermesConversation = stringPreferencesKey("hermes_conversation")
+        val quickSchedules = stringPreferencesKey("quick_schedules")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map(::read)
@@ -105,6 +107,8 @@ class SettingsStore(private val context: Context) {
         intakeCalendarId = p[Keys.intakeCalendar],
         hermesUrl = p[Keys.hermesUrl].orEmpty(),
         hermesConversation = p[Keys.hermesConversation] ?: "remindr-planning",
+        quickSchedules = p[Keys.quickSchedules]?.lines()?.mapNotNull(io.github.cst1.remindr.domain.QuickSchedule::parse)
+            ?: io.github.cst1.remindr.domain.QuickSchedule.DEFAULTS,
     )
 
     suspend fun update(transform: (AppSettings) -> AppSettings) {
@@ -131,6 +135,7 @@ class SettingsStore(private val context: Context) {
             s.intakeCalendarId?.let { p[Keys.intakeCalendar] = it } ?: p.remove(Keys.intakeCalendar)
             p[Keys.hermesUrl] = s.hermesUrl
             p[Keys.hermesConversation] = s.hermesConversation
+            p[Keys.quickSchedules] = s.quickSchedules.joinToString("\n") { it.serialize() }
         }
     }
 }

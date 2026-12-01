@@ -56,6 +56,7 @@ class AppContainer(val context: Context) {
     val db = RemindrDatabase.build(context)
     val reminders: ReminderDao = db.reminders()
     val calendar = CalendarRepository(context)
+    val tasks = io.github.cst1.remindr.data.tasks.TasksRepository(context)
     val settings = SettingsStore(context)
     val secrets = SecretStore(context)
     val smart = SmartService(secrets)

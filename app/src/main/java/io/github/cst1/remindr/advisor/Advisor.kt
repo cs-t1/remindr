@@ -25,13 +25,14 @@ import java.time.ZoneId
 class Advisor(private val c: AppContainer) {
     private val zone get() = ZoneId.systemDefault()
 
-    suspend fun context(userNote: String): PlanContext {
+    suspend fun context(userNote: String, days: Int = 2): PlanContext {
         val settings = c.settings.current()
         if (settings.healthConnectSleep) runCatching { c.sleep.importFromHealthConnect(3) }
         val now = Instant.now()
         val nowLocal = LocalDateTime.now()
-        val events = c.calendar.instances(now.minus(Duration.ofHours(2)), now.plus(Duration.ofHours(40)))
-            .filter { !it.allDay && it.calendarId !in settings.hiddenCalendars }
+        val horizon = maxOf(Duration.ofHours(40), Duration.ofDays(days.toLong()))
+        val events = c.calendar.instances(now.minus(Duration.ofHours(2)), now.plus(horizon))
+            .filter { !it.allDay && !it.declined && it.calendarId !in settings.hiddenCalendars }
             .map {
                 PlanEvent(
                     id = it.eventId,
@@ -43,7 +44,7 @@ class Advisor(private val c: AppContainer) {
                     movable = it.movable,
                 )
             }
-        val todos = c.reminders.openDueBefore(now.plus(Duration.ofDays(2)).toEpochMilli()).plus(
+        val todos = c.reminders.openDueBefore(now.plus(maxOf(Duration.ofDays(2), horizon)).toEpochMilli()).plus(
             c.db.reminders().openUndated(),
         ).distinctBy { it.id }.map {
             PlanTodo(

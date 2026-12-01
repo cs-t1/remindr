@@ -1,5 +1,7 @@
 package io.github.cst1.remindr.ui.settings
 
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -60,7 +62,11 @@ fun SettingsScreen(onBack: () -> Unit) {
     val s by c.settings.settings.collectAsStateWithLifecycle(AppSettings())
     var calendars by remember { mutableStateOf<List<CalendarInfo>>(emptyList()) }
     LaunchedEffect(Unit) { calendars = c.calendar.calendars() }
-    fun set(f: (AppSettings) -> AppSettings) = scope.launch { c.settings.update(f); c.rescheduleAll() }
+    fun set(f: (AppSettings) -> AppSettings) = scope.launch {
+        c.settings.update(f)
+        c.rescheduleAll()
+        io.github.cst1.remindr.widget.QuickScheduleWidget.refresh(c.context)
+    }
 
     Scaffold(topBar = {
         TopAppBar(
@@ -90,6 +96,40 @@ fun SettingsScreen(onBack: () -> Unit) {
                         ConnectionTest { c.smart.testConnection(c.settings.current()) }
                     }
                     AiProvider.OFF -> Text("Everything still works on-device: quick-add parsing, energy curve and slot finding. Connect Hermes for planning, insights and smarter parsing; Hermes signs in to your models on your Mac.", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            Tile {
+                Text("Quick schedules", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                Text(
+                    "Buttons in Plan. Hermes finds a free slot for each one today, this week or this month.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                var editing by remember { mutableStateOf<Int?>(null) }
+                s.quickSchedules.forEachIndexed { i, q ->
+                    androidx.compose.material3.ListItem(
+                        headlineContent = { Text(q.name) },
+                        supportingContent = { Text(q.summary) },
+                        trailingContent = {
+                            IconButton(onClick = { set { it.copy(quickSchedules = it.quickSchedules.filterIndexed { j, _ -> j != i }) } }) {
+                                Icon(androidx.compose.material.icons.Icons.Rounded.Close, "Remove ${q.name}")
+                            }
+                        },
+                        colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+                        modifier = Modifier.clickable { editing = i },
+                    )
+                }
+                OutlinedButton(onClick = { editing = -1 }) { Text("Add a quick schedule") }
+                editing?.let { i ->
+                    QuickScheduleDialog(
+                        initial = s.quickSchedules.getOrNull(i) ?: io.github.cst1.remindr.domain.QuickSchedule("", 30),
+                        calendars = calendars.filter { it.writable }.map { it.name }.distinct(),
+                        onDismiss = { editing = null },
+                        onSave = { q ->
+                            set { st -> st.copy(quickSchedules = if (i in st.quickSchedules.indices) st.quickSchedules.mapIndexed { j, old -> if (j == i) q else old } else st.quickSchedules + q) }
+                            editing = null
+                        },
+                    )
                 }
             }
             Tile {
@@ -180,7 +220,13 @@ fun SettingsScreen(onBack: () -> Unit) {
                         androidx.glance.appwidget.GlanceAppWidgetManager(ctx)
                             .requestPinGlanceAppWidget(io.github.cst1.remindr.widget.AgendaWidgetReceiver::class.java)
                     }
-                }) { Text("Add to home screen") }
+                }) { Text("Add agenda widget") }
+                OutlinedButton(onClick = {
+                    scope.launch {
+                        androidx.glance.appwidget.GlanceAppWidgetManager(ctx)
+                            .requestPinGlanceAppWidget(io.github.cst1.remindr.widget.QuickScheduleWidgetReceiver::class.java)
+                    }
+                }) { Text("Add quick schedule widget") }
             }
             Tile {
                 Text("Parsing", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
@@ -285,5 +331,55 @@ private fun Label(text: String) {
         modifier = Modifier.padding(top = 10.dp, bottom = 6.dp),
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun QuickScheduleDialog(
+    initial: io.github.cst1.remindr.domain.QuickSchedule,
+    calendars: List<String>,
+    onDismiss: () -> Unit,
+    onSave: (io.github.cst1.remindr.domain.QuickSchedule) -> Unit,
+) {
+    var q by remember { mutableStateOf(initial) }
+    var minutes by remember { mutableStateOf(initial.minutes.toString()) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial.name.isBlank()) "New quick schedule" else "Edit quick schedule") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                androidx.compose.material3.OutlinedTextField(q.name, { q = q.copy(name = it) }, label = { Text("Name") }, placeholder = { Text("Admin block") }, singleLine = true)
+                androidx.compose.material3.OutlinedTextField(
+                    minutes, { v -> minutes = v.filter(Char::isDigit).take(3) },
+                    label = { Text(if (q.flexible) "At least (minutes)" else "Minutes") }, singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+                Toggle("Longer if there's room", q.flexible) { on -> q = q.copy(flexible = on, maxMinutes = if (on) q.maxMinutes else null) }
+                if (q.flexible) {
+                    Label("Up to")
+                    val caps = listOf(null, 60, 120, 180)
+                    ChoiceRow(caps.map { it?.let { m -> "${m / 60} h" } ?: "Any" }, caps.indexOf(q.maxMinutes).coerceAtLeast(0), { q = q.copy(maxMinutes = caps[it]) })
+                }
+                Label("Energy")
+                val energies = listOf(null) + io.github.cst1.remindr.domain.Energy.entries
+                ChoiceRow(energies.map { it?.emoji ?: "Any" }, energies.indexOf(q.energy), { q = q.copy(energy = energies[it]) })
+                if (calendars.isNotEmpty()) {
+                    Label("Calendar")
+                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        androidx.compose.material3.FilterChip(selected = q.calendar == null, onClick = { q = q.copy(calendar = null) }, label = { Text("Hermes picks") })
+                        calendars.forEach { name ->
+                            androidx.compose.material3.FilterChip(selected = q.calendar == name, onClick = { q = q.copy(calendar = name) }, label = { Text(name) })
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(
+                enabled = q.name.isNotBlank() && (minutes.toIntOrNull() ?: 0) >= 5,
+                onClick = { onSave(q.copy(name = q.name.trim(), minutes = minutes.toInt())) },
+            ) { Text("Save") }
+        },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
