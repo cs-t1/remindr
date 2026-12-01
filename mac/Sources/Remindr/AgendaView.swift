@@ -2,7 +2,12 @@ import SwiftUI
 
 struct AgendaView: View {
     @Environment(Store.self) private var store
-    @State private var week = false
+    @State private var week: Bool
+
+    init(week: Bool = false) {
+        _week = State(initialValue: week)
+    }
+
     @State private var anchor = Calendar.current.startOfDay(for: Date())
     @AppStorage("hourHeight") private var hourHeight = 52.0
 
@@ -86,32 +91,48 @@ private struct WeekGrid: View {
     let start: Date
     @Binding var hourHeight: Double
     @State private var pinchBase: Double?
+    private let gutter: CGFloat = 52
 
     var body: some View {
         let cal = Calendar.current
         let days = (0..<7).map { cal.date(byAdding: .day, value: $0, to: start)! }
         let events = store.visible
+        let nowHour = cal.component(.hour, from: store.now)
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                Color.clear.frame(width: 48)
+            HStack(alignment: .top, spacing: 0) {
+                Spacer().frame(width: gutter, height: 1)
                 ForEach(days, id: \.self) { d in
-                    VStack(spacing: 2) {
-                        Text(d.formatted(.dateTime.weekday(.abbreviated))).font(.caption).foregroundStyle(.secondary)
-                        Text("\(cal.component(.day, from: d))")
-                            .font(.title3.weight(cal.isDateInToday(d) ? .bold : .regular))
-                            .foregroundStyle(cal.isDateInToday(d) ? Color.accentColor : .primary)
-                        VStack(spacing: 2) {
-                            ForEach(events.filter { $0.allDay && $0.occurs(on: d) }) { e in
-                                Text(e.title).font(.caption2).lineLimit(1).padding(.horizontal, 4).frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(e.color.opacity(0.25), in: RoundedRectangle(cornerRadius: 4))
-                            }
+                    let today = cal.isDateInToday(d)
+                    let allDay = events.filter { $0.occurs(on: d) && ($0.allDay || $0.covers(d)) }
+                    VStack(spacing: 4) {
+                        HStack(spacing: 6) {
+                            Text(d.formatted(.dateTime.weekday(.abbreviated))).font(.subheadline).foregroundStyle(today ? Color.accentColor : .secondary)
+                            Text("\(cal.component(.day, from: d))")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(today ? Color.white : .primary)
+                                .frame(minWidth: 24, minHeight: 24)
+                                .background(today ? Color.accentColor : .clear, in: Circle())
+                        }
+                        ForEach(allDay.prefix(2)) { e in
+                            Text(e.title)
+                                .font(.caption2.weight(.medium))
+                                .lineLimit(1)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(e.color.opacity(0.3), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        }
+                        if allDay.count > 2 {
+                            Text("+\(allDay.count - 2) more").font(.caption2).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 6)
                         }
                     }
+                    .padding(.horizontal, 2)
                     .frame(maxWidth: .infinity)
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.bottom, 6)
+            .padding(.bottom, 8)
+            .fixedSize(horizontal: false, vertical: true)
             Divider()
             ScrollViewReader { proxy in
                 ScrollView {
@@ -119,25 +140,33 @@ private struct WeekGrid: View {
                         VStack(spacing: 0) {
                             ForEach(0..<24, id: \.self) { h in
                                 HStack(alignment: .top, spacing: 0) {
-                                    Text(h == 0 ? "" : String(format: "%02d:00", h)).font(.caption2).foregroundStyle(.secondary).frame(width: 44, alignment: .trailing).offset(y: -6)
-                                    Rectangle().fill(.quaternary).frame(height: 1).padding(.leading, 4)
+                                    Text(h == 0 ? "" : String(format: "%02d:00", h))
+                                        .font(.caption2)
+                                        .monospacedDigit()
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: gutter - 8, alignment: .trailing)
+                                        .offset(y: -6)
+                                    Rectangle().fill(.quaternary.opacity(0.6)).frame(height: 1).padding(.leading, 8)
                                 }
                                 .frame(height: hourHeight, alignment: .top)
                                 .id(h)
                             }
                         }
                         HStack(alignment: .top, spacing: 0) {
-                            Color.clear.frame(width: 48)
+                            Spacer().frame(width: gutter, height: 1)
                             ForEach(days, id: \.self) { d in
-                                DayColumn(day: d, events: events.filter { !$0.allDay && $0.occurs(on: d) }, hourHeight: hourHeight, now: store.now)
+                                DayColumn(day: d, events: events.filter { !$0.allDay && $0.occurs(on: d) && !$0.covers(d) }, hourHeight: hourHeight, now: store.now)
                                     .frame(maxWidth: .infinity)
+                                    .frame(height: hourHeight * 24)
+                                    .background(cal.isDateInToday(d) ? Color.accentColor.opacity(0.06) : .clear)
                             }
                         }
                     }
                     .padding(.horizontal, 12)
-                    .frame(height: hourHeight * 24)
+                    .padding(.top, 8)
+                    .frame(height: hourHeight * 24 + 8, alignment: .top)
                 }
-                .onAppear { proxy.scrollTo(7, anchor: .top) }
+                .onAppear { proxy.scrollTo(days.contains { cal.isDateInToday($0) } ? max(0, nowHour - 2) : 7, anchor: .top) }
             }
             .gesture(
                 MagnifyGesture()
@@ -157,68 +186,149 @@ private struct DayColumn: View {
     let events: [Event]
     let hourHeight: Double
     let now: Date
+    private static let minHeight: Double = 20
+
+    private struct Placed: Identifiable {
+        let event: Event
+        let top: Double
+        let height: Double
+        var lane = 0
+        var lanes = 1
+        var span = 1
+        var id: String { event.id }
+    }
 
     var body: some View {
         let cal = Calendar.current
         let dayStart = cal.startOfDay(for: day)
-        let lanes = Self.lanes(events)
+        let placed = layout(dayStart, events.filter { !Self.isShort($0) })
+        let tags = tags(dayStart, events.filter(Self.isShort))
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
-                ForEach(events) { e in
-                    let (lane, count) = lanes[e.id] ?? (0, 1)
-                    let top = max(0, e.start.timeIntervalSince(dayStart)) / 3600 * hourHeight
-                    let bottom = min(24 * 3600, e.end.timeIntervalSince(dayStart)) / 3600 * hourHeight
-                    let width = geo.size.width / CGFloat(count)
-                    WeekEvent(event: e, compact: bottom - top < 36)
-                        .frame(width: max(0, width - 3), height: max(22, bottom - top - 2))
-                        .offset(x: CGFloat(lane) * width + 1, y: top + 1)
+                ForEach(placed) { p in
+                    let width = geo.size.width / CGFloat(p.lanes)
+                    WeekEvent(event: p.event, height: p.height, narrow: width * CGFloat(p.span) < 72, past: p.event.end <= now)
+                        .frame(width: max(0, width * CGFloat(p.span) - 2), height: max(0, p.height - 1))
+                        .offset(x: CGFloat(p.lane) * width + 1, y: p.top)
+                }
+                ForEach(tags, id: \.0.id) { e, y in
+                    let width = min(120, geo.size.width * 0.6)
+                    ShortTag(event: e, past: e.end <= now)
+                        .frame(width: width, height: Self.tagHeight)
+                        .offset(x: geo.size.width - width - 1, y: y)
                 }
                 if cal.isDateInToday(day) {
                     let y = now.timeIntervalSince(dayStart) / 3600 * hourHeight
-                    Rectangle().fill(.red).frame(height: 2).offset(y: y)
+                    Rectangle().fill(.red).frame(height: 2).offset(y: y - 1)
+                    Circle().fill(.red).frame(width: 8, height: 8).offset(x: -4, y: y - 4)
                 }
             }
         }
     }
 
-    private static func lanes(_ events: [Event]) -> [String: (Int, Int)] {
-        var out: [String: (Int, Int)] = [:]
-        var group: [(Event, Int)] = []
-        var groupEnd = Date.distantPast
-        func flush() {
-            let count = (group.map(\.1).max() ?? 0) + 1
-            for (e, lane) in group { out[e.id] = (lane, count) }
+    private static let tagHeight: Double = 16
+
+    private static func isShort(_ e: Event) -> Bool { e.end.timeIntervalSince(e.start) < 20 * 60 }
+
+    private func tags(_ dayStart: Date, _ shorts: [Event]) -> [(Event, Double)] {
+        var bottom = -Double.infinity
+        return shorts.sorted { $0.start < $1.start }.map { e in
+            let y = max(max(0, e.start.timeIntervalSince(dayStart)) / 3600 * hourHeight, bottom + 1)
+            bottom = y + Self.tagHeight
+            return (e, y)
+        }
+    }
+
+    private func layout(_ dayStart: Date, _ events: [Event]) -> [Placed] {
+        var items = events.sorted { ($0.start, $1.end) < ($1.start, $0.end) }.map { e -> Placed in
+            let top = max(0, e.start.timeIntervalSince(dayStart)) / 3600 * hourHeight
+            let bottom = min(24 * 3600, e.end.timeIntervalSince(dayStart)) / 3600 * hourHeight
+            return Placed(event: e, top: top, height: max(Self.minHeight, bottom - top))
+        }
+        var group: [Int] = []
+        var groupBottom = -Double.infinity
+        func close() {
+            let count = (group.map { items[$0].lane }.max() ?? 0) + 1
+            for i in group {
+                items[i].lanes = count
+                var span = 1
+                while items[i].lane + span < count, !group.contains(where: { j in
+                    j != i && items[j].lane == items[i].lane + span
+                        && items[j].top < items[i].top + items[i].height && items[j].top + items[j].height > items[i].top
+                }) { span += 1 }
+                items[i].span = span
+            }
             group = []
         }
-        for e in events.sorted(by: { $0.start < $1.start }) {
-            if e.start >= groupEnd { flush() }
+        for i in items.indices {
+            if items[i].top >= groupBottom { close() }
             var lane = 0
-            while group.contains(where: { $0.1 == lane && $0.0.end > e.start }) { lane += 1 }
-            group.append((e, lane))
-            groupEnd = max(groupEnd, e.end)
+            while group.contains(where: { items[$0].lane == lane && items[$0].top + items[$0].height > items[i].top }) { lane += 1 }
+            items[i].lane = lane
+            group.append(i)
+            groupBottom = max(groupBottom, items[i].top + items[i].height)
         }
-        flush()
-        return out
+        close()
+        return items
+    }
+}
+
+private struct ShortTag: View {
+    let event: Event
+    let past: Bool
+    @State private var detail = false
+
+    var body: some View {
+        Text(event.title)
+            .font(.caption2.weight(.medium))
+            .lineLimit(1)
+            .padding(.horizontal, 6)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .background(event.color.opacity(0.55))
+            .background(Color(nsColor: .windowBackgroundColor))
+            .clipShape(Capsule())
+            .opacity(past ? 0.55 : 1)
+            .contentShape(Rectangle())
+            .onTapGesture { detail = true }
+            .popover(isPresented: $detail, arrowEdge: .trailing) { EventDetail(event: event, dismiss: { detail = false }) }
+            .help("\(event.title) · \(Fmt.time.string(from: event.start))")
     }
 }
 
 private struct WeekEvent: View {
     let event: Event
-    let compact: Bool
+    let height: Double
+    let narrow: Bool
+    let past: Bool
     @State private var detail = false
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(event.title).font(compact ? .caption2.weight(.semibold) : .caption.weight(.semibold)).lineLimit(compact ? 1 : 2).strikethrough(event.declined)
-            if !compact { Text(Fmt.time.string(from: event.start)).font(.caption2).foregroundStyle(.secondary) }
+        let compact = height < 34
+        HStack(spacing: 0) {
+            RoundedRectangle(cornerRadius: 1.5).fill(event.color).frame(width: 3)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(event.title)
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(compact || narrow ? 1 : (height > 60 ? 3 : 2))
+                    .truncationMode(.tail)
+                    .strikethrough(event.declined)
+                if !compact {
+                    Text(Fmt.time.string(from: event.start)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .padding(.leading, 5)
+            .padding(.trailing, 3)
+            .padding(.vertical, compact ? 0 : 3)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: compact ? .leading : .topLeading)
         }
-        .padding(.horizontal, 5)
-        .padding(.vertical, compact ? 1 : 4)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(event.color.opacity(event.declined ? 0.1 : 0.25), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .overlay(alignment: .leading) { Rectangle().fill(event.color).frame(width: 3).clipShape(RoundedRectangle(cornerRadius: 2)) }
+        .background(event.color.opacity(event.declined ? 0.12 : (scheme == .dark ? 0.38 : 0.22)))
+        .background(Color(nsColor: .windowBackgroundColor))
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .opacity(past || event.declined ? 0.55 : 1)
         .contentShape(Rectangle())
         .onTapGesture { detail = true }
         .popover(isPresented: $detail, arrowEdge: .trailing) { EventDetail(event: event, dismiss: { detail = false }) }
+        .help("\(event.title) · \(event.timeLabel())")
     }
 }

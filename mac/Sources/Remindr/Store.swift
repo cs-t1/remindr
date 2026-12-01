@@ -584,6 +584,26 @@ final class Store {
             ev(7, "Climbing", at(1, 18, 30), at(1, 20), .orange, "Health", loc: "Climbing District", energy: .high),
             ev(8, "1:1 with Maya", at(2, 9, 30), at(2, 10), .blue, "Work", reply: .declined),
         ]
+        events += [
+            ev(20, "🔴 ⚡17 heavy", at(0, 0), at(1, 0), .blue, "Work", allDay: true),
+            ev(21, "No-meeting day", at(0, 0), at(1, 0), .orange, "Health", allDay: true),
+            ev(22, "Julie à la maison", at(0, 0), at(3, 0), .purple, "Personal", allDay: true),
+            ev(23, "Brass Monkey · prototype et implémentation", at(0, 9), at(0, 12), .blue, "Work"),
+            ev(24, "Morning review", at(0, 11, 40), at(0, 12), .orange, "Health"),
+            ev(25, "💊 LP ×2", at(0, 11, 55), at(0, 12), .purple, "Personal"),
+            ev(26, "Lunch", at(0, 12), at(0, 13), .green, "Personal"),
+            ev(27, "Nap · tentative", at(0, 13), at(0, 14), .green, "Personal"),
+            ev(28, "Résilier la box RED", at(0, 14), at(0, 14, 45), .blue, "Work"),
+            ev(29, "Focus and ⚡ Inbox", at(0, 15), at(0, 15, 45), .red, "Work"),
+            ev(30, "Daily retro", at(0, 16), at(0, 16, 30), .orange, "Health"),
+            ev(31, "Lunch", at(1, 12), at(1, 13), .green, "Personal"),
+            ev(32, "Focus intensif · préparation TD", at(1, 14), at(1, 16), .blue, "Work"),
+            ev(33, "Off-screen reset", at(1, 10, 30), at(1, 13), .red, "Health"),
+            ev(34, "← home · après TD", at(1, 13), at(1, 14, 15), .pink, "Personal"),
+            ev(35, "Travail · Focus", at(2, 14), at(2, 14, 30), .blue, "Work"),
+            ev(36, "Xmas tracking sync", at(2, 14, 30), at(2, 15, 30), .red, "Work", meet: true),
+            ev(37, "Long stay", at(2, 8), at(4, 20), .teal, "Personal"),
+        ]
         tasks = [
             TaskItem(id: "t1", title: "Send the invoice", notes: nil, due: at(-1, 0), hasTime: false, listId: "l1", listTitle: "Work", color: .blue, priority: 1, recurring: false),
             TaskItem(id: "t2", title: "Call the bank", notes: nil, due: at(0, hour + 5), hasTime: true, listId: "l2", listTitle: "Personal", color: .purple, priority: 0, recurring: false),

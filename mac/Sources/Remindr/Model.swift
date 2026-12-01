@@ -42,6 +42,11 @@ struct Event: Identifiable, Hashable {
         return start < to && end > from && !(allDay && end <= from)
     }
 
+    func covers(_ day: Date, _ cal: Calendar = .current) -> Bool {
+        let from = cal.startOfDay(for: day)
+        return start <= from && end >= cal.date(byAdding: .day, value: 1, to: from)!
+    }
+
     func timeLabel(_ cal: Calendar = .current) -> String {
         if allDay { return "All day" }
         return "\(Fmt.time.string(from: start)) – \(Fmt.time.string(from: end))"

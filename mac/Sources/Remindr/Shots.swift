@@ -9,6 +9,7 @@ enum Shots {
         let views: [(String, AnyView, CGSize)] = [
             ("today", AnyView(TodayView()), CGSize(width: 820, height: 900)),
             ("agenda", AnyView(AgendaView()), CGSize(width: 900, height: 800)),
+            ("week", AnyView(AgendaView(week: true)), CGSize(width: 940, height: 760)),
             ("tasks", AnyView(TasksView()), CGSize(width: 820, height: 640)),
             ("plan", AnyView(PlanView()), CGSize(width: 820, height: 600)),
             ("timer", AnyView(TimerFace(now: Date(), close: {}).frame(width: 300, height: 132)), CGSize(width: 300, height: 132)),
