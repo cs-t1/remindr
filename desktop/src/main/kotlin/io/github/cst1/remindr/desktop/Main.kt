@@ -10,15 +10,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.WbSunny
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,6 +51,7 @@ import androidx.compose.ui.window.rememberWindowState
 import io.github.cst1.remindr.desktop.ui.AgendaPane
 import io.github.cst1.remindr.desktop.ui.EventDialog
 import io.github.cst1.remindr.desktop.ui.PlanPane
+import io.github.cst1.remindr.desktop.ui.RemindrIcons
 import io.github.cst1.remindr.desktop.ui.RemindrTheme
 import io.github.cst1.remindr.desktop.ui.SettingsPane
 import io.github.cst1.remindr.desktop.ui.TodayPane
@@ -63,9 +60,9 @@ import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.minutes
 
 enum class Tab(val label: String, val on: ImageVector, val off: ImageVector) {
-    TODAY("Today", Icons.Filled.WbSunny, Icons.Outlined.WbSunny),
-    AGENDA("Agenda", Icons.Filled.CalendarMonth, Icons.Outlined.CalendarMonth),
-    PLAN("Plan", Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome),
+    TODAY("Today", RemindrIcons.Sun, RemindrIcons.Sun),
+    AGENDA("Agenda", Icons.Filled.DateRange, Icons.Outlined.DateRange),
+    PLAN("Plan", RemindrIcons.Sparkle, RemindrIcons.Sparkle),
     SETTINGS("Settings", Icons.Filled.Settings, Icons.Outlined.Settings),
 }
 

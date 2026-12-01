@@ -23,7 +23,7 @@ dependencies {
     implementation(project(":hermes"))
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
-    implementation(compose.materialIconsExtended)
+    implementation(libs.compose.icons.core)
     implementation(libs.kotlinx.coroutines.swing)
     testImplementation(libs.junit)
 }
@@ -34,6 +34,7 @@ compose.desktop {
         nativeDistributions {
             providers.gradleProperty("remindr.distDir").orNull?.let { outputBaseDir.set(file(it)) }
             targetFormats(TargetFormat.Dmg, TargetFormat.Deb)
+            modules("java.compiler", "java.instrument", "java.net.http", "java.sql", "jdk.unsupported", "jdk.crypto.ec")
             packageName = "remindr"
             packageVersion = "1.0.0"
             description = "remindr desktop companion"
