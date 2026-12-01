@@ -32,6 +32,7 @@ compose.desktop {
     application {
         mainClass = "io.github.cst1.remindr.desktop.MainKt"
         nativeDistributions {
+            providers.gradleProperty("remindr.distDir").orNull?.let { outputBaseDir.set(file(it)) }
             targetFormats(TargetFormat.Dmg, TargetFormat.Deb)
             packageName = "remindr"
             packageVersion = "1.0.0"
