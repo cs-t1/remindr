@@ -47,19 +47,28 @@ class WakePlannerTest {
     }
 
     @Test
-    fun acceptsOnlyTimesThatStillMakeTheFirstCommitment() {
-        val morning = listOf(activity("Standup", at(9, 0), "Office"))
-        assertTrue(WakePlanner.accepts(at(7, 5), day, evening, morning, commute))
-        assertTrue(WakePlanner.accepts(at(8, 20), day, evening, morning, commute))
-        assertFalse(WakePlanner.accepts(at(8, 25), day, evening, morning, commute))
-        assertFalse(WakePlanner.accepts(at(2, 30), day, evening, morning, commute))
-        assertFalse(WakePlanner.accepts(at(7, 0, day.plusDays(1)), day, evening, morning, commute))
-        assertFalse(WakePlanner.accepts(at(0, 45), day, at(0, 40), morning, commute))
+    fun aMorningRoutineAtHomeIsTheWakeUpTimeItself() {
+        val routine = WakePlanner.rule(day, evening, listOf(activity("Étirements et café", at(5, 55)), activity("Standup", at(9, 0), "Office")), commute, 60)!!
+        assertEquals(at(5, 55), routine.at)
+        assertEquals("Étirements et café at 05:55 starts your morning", routine.reason)
+        assertEquals(at(6, 30), WakePlanner.rule(day, evening, listOf(activity("Morning routine", at(6, 30))), commute, 60)!!.at)
+        assertEquals(at(6, 30), WakePlanner.latest(day, listOf(activity("Yoga", at(6, 30), "home")), commute))
     }
 
     @Test
-    fun aFreeMorningAcceptsAnyMorningTime() {
-        assertTrue(WakePlanner.accepts(at(9, 30), day, evening, emptyList(), commute))
-        assertFalse(WakePlanner.accepts(at(13, 0), day, evening, emptyList(), commute))
+    fun aRoutineAwayFromHomeStillNeedsTravelAndPrep() {
+        val plan = WakePlanner.rule(day, evening, listOf(activity("Yoga class", at(8, 0), "Studio Nord")), commute, 45)!!
+        assertEquals(at(6, 45), plan.at)
+        assertEquals(at(7, 20), WakePlanner.latest(day, listOf(activity("Yoga class", at(8, 0), "Studio Nord")), commute))
+    }
+
+    @Test
+    fun acceptsAnyFutureMorningTimeOnTheTargetDay() {
+        assertTrue(WakePlanner.accepts(at(5, 55), day, evening))
+        assertTrue(WakePlanner.accepts(at(11, 30), day, evening))
+        assertFalse(WakePlanner.accepts(at(2, 30), day, evening))
+        assertFalse(WakePlanner.accepts(at(13, 0), day, evening))
+        assertFalse(WakePlanner.accepts(at(7, 0, day.plusDays(1)), day, evening))
+        assertFalse(WakePlanner.accepts(at(0, 45), day, at(0, 40)))
     }
 }

@@ -46,14 +46,11 @@ class HermesClient(baseUrl: String, apiKey: String, private val conversation: St
         return extract(text).first
     }
 
-    suspend fun wake(ctx: PlanContext, day: LocalDate, ruleOfThumb: String?): Proposal? {
+    suspend fun wake(ctx: PlanContext, day: LocalDate, prepMinutes: Int): Proposal? {
         val ask = buildString {
-            appendLine("Pick my wake-up alarm for the morning of $day.")
-            if (ruleOfThumb != null) {
-                appendLine("My rule of thumb says $ruleOfThumb. Adjust it when you know better: real travel time from your tools, how I've been sleeping, what that morning asks of me.")
-            } else {
-                appendLine("Nothing is planned before noon that day, so my rule of thumb sets no alarm. Propose one only when my to-dos, habits or sleep make a set wake-up time worth it.")
-            }
+            appendLine("What time should I wake up on the morning of $day? You decide; my phone sets the alarm to your answer.")
+            appendLine("Work it out from my calendar in the context and what you know about my mornings. When my first event is my own morning routine at home (stretching, coffee, breakfast, a workout), I wake up when it starts, not before it. Otherwise leave me about $prepMinutes minutes to get ready, plus real travel time.")
+            appendLine("When nothing is planned before noon, pick a time only if my to-dos, habits or sleep make a set wake-up time worth it.")
             append("Reply with one short sentence, then a remindr-plan block holding a single wake item for that morning with a short reason, or no block when I need no alarm. Propose nothing else and change nothing yourself.")
         }
         val proposals = try {

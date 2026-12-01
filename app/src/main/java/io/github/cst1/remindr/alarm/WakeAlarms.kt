@@ -152,13 +152,13 @@ class WakeAlarms(private val context: Context, private val c: AppContainer) {
         val rule = WakePlanner.rule(day, now, activities, settings.commute, settings.prepMinutes)
         val hermes = c.smart.hermesReady(settings)
         val advice = if (hermes) hermesWake(settings, day, rule) else null
-        val advised = advice?.takeIf { WakePlanner.accepts(it.at, day, now, activities, settings.commute) }
+        val advised = advice?.takeIf { WakePlanner.accepts(it.at, day, now) }
         val chosen = advised ?: rule
         val note = when {
             advised != null -> " · Hermes"
             !hermes -> ""
             advice == null -> " · Hermes didn't answer, so I used your usual rule"
-            else -> " · Hermes's time didn't fit, so I used your usual rule"
+            else -> " · Hermes answered ${advice.at.format(clock)}, which isn't a time that morning, so I used your usual rule"
         }
         if (chosen == null) {
             if (ownAt != null) return AutoAlarm("Your ${ownAt.format(clock)} alarm stays", "Nothing is planned before noon, so there was nothing to work out.")
@@ -193,7 +193,7 @@ class WakeAlarms(private val context: Context, private val c: AppContainer) {
     private suspend fun hermesWake(settings: AppSettings, day: LocalDate, rule: WakePlan?): WakePlan? {
         val client = c.smart.hermes(settings).getOrNull() ?: return null
         val proposal = withTimeoutOrNull(WAKE_TIMEOUT_MS) {
-            runCatching { client.wake(c.advisor.context("", days = 2), day, rule?.let { "${it.at.toLocalTime()} (${it.reason})" }) }.getOrNull()
+            runCatching { client.wake(c.advisor.context("", days = 2), day, settings.prepMinutes) }.getOrNull()
         } ?: return null
         val at = proposal.start ?: return null
         return WakePlan(at, proposal.reason.ifBlank { rule?.reason ?: "Hermes picked it" })

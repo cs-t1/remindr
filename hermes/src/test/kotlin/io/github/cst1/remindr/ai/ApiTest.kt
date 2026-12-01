@@ -123,12 +123,12 @@ class ApiTest {
                 else -> 404 to "{}"
             }
         }
-        val wake = HermesClient(base, "secret", "remindr-planning").wake(ctx, java.time.LocalDate.of(2026, 12, 2), "07:30 (Standup at 09:00)")!!
+        val wake = HermesClient(base, "secret", "remindr-planning").wake(ctx, java.time.LocalDate.of(2026, 12, 2), 45)!!
         assertEquals(ProposalKind.WAKE, wake.kind)
         assertEquals(LocalDateTime.of(2026, 12, 2, 7, 5), wake.start)
         assertEquals("bus takes 40 min", wake.reason)
         val asked = seen.first { it.second == "/v1/runs" }.third
-        assertTrue("2026-12-02" in asked && "07:30 (Standup at 09:00)" in asked)
+        assertTrue("What time should I wake up on the morning of 2026-12-02" in asked && "about 45 minutes" in asked)
     }
 
     @Test
