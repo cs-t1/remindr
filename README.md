@@ -71,9 +71,9 @@ The older Compose Multiplatform app in `desktop/` (its own CalDAV client, macOS 
 
 ## Layout
 
-- `core/` — plain Kotlin/JVM: quick-add parser, energy and intake model, insights, day checks, transition planner, session spreading, plan vs reality, wake rules, plan context. Shared with the desktop companion.
-- `hermes/` — plain Kotlin/JVM Hermes client (responses, runs with approvals, OpenAI-compatible structured calls), shared by the phone and the desktop.
-- `mac/` — the SwiftUI Mac app (`RemindrCore` holds the logic shared in spirit with `core/`, ported to Swift with the same tests).
+- `core/` — plain Kotlin/JVM: quick-add parser, energy and intake model, insights, day checks, transition planner, session spreading, plan vs reality, wake rules, plan context, gap suggestions, day load.
+- `hermes/` — plain Kotlin/JVM Hermes client (responses, runs with approvals, OpenAI-compatible structured calls) on OkHttp and Jackson.
+- `mac/` — the SwiftUI Mac app; `RemindrCore` is the Swift port of the parser, plan and day logic, with the same tests.
 - `desktop/` — the retired Compose Multiplatform desktop app and its CalDAV client.
-- `app/` — the Android app (Compose, Material 3 Expressive, Room, Glance, Health Connect, the OpenAI Java SDK for Hermes' OpenAI-compatible API).
+- `app/` — the Android app (Compose, Material 3 Expressive, Room, Glance, Health Connect).
 - `flake.nix` — JDK 17, Android SDK and the emulator.
