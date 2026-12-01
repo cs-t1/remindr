@@ -94,6 +94,7 @@ class FocusController(private val context: Context, private val c: AppContainer)
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val b = NotificationCompat.Builder(context, if (overrun) Channels.TRANSITIONS else Channels.FOCUS)
+            .ownGroup("focus")
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(if (overrun) "Time's up: ${s.title}" else "Focus: ${s.title}")
             .setContentText(if (overrun) "Wrap up, or give it 10 more minutes" else "$leftMin min left")

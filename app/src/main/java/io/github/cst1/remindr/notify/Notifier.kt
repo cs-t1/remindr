@@ -264,6 +264,8 @@ class AlarmReceiver : BroadcastReceiver() {
     }
 }
 
+fun NotificationCompat.Builder.ownGroup(key: String): NotificationCompat.Builder = setGroup("remindr.$key")
+
 object Notifications {
     const val reminderTag = "reminder"
     const val NEXT_UP_ID = 1
@@ -290,6 +292,7 @@ object Notifications {
         if (!canPost(context)) return
         val code = r.id.toInt()
         val n = NotificationCompat.Builder(context, Channels.REMINDERS)
+            .ownGroup("reminder.${r.id}")
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(r.title)
             .setContentText(listOfNotNull(Energy.ofOrNull(r.energy)?.let { "${it.emoji} ${it.label} energy" }, r.location).joinToString(" · ").ifEmpty { "Reminder" })
@@ -311,6 +314,7 @@ object Notifications {
     fun checkIn(context: Context) {
         if (!canPost(context)) return
         val b = NotificationCompat.Builder(context, Channels.CHECK_IN)
+            .ownGroup("check-in")
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("How's your energy?")
             .setContentText("One tap — it tunes your energy curve.")
@@ -341,6 +345,7 @@ object Notifications {
             .setProgressSegments(listOf(NotificationCompat.ProgressStyle.Segment(1000).setColor(event.color)))
 
         val b = NotificationCompat.Builder(context, Channels.NEXT_UP)
+            .ownGroup("next-up")
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(if (started) event.title else "${event.title} in $minutesUntil min")
             .setContentText(listOfNotNull(range, event.location).joinToString(" · "))
@@ -389,6 +394,7 @@ object Notifications {
                 ),
             )
         val n = NotificationCompat.Builder(context, Channels.COMMUTE)
+            .ownGroup("commute")
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(if (leaving) "Leave now for ${t.to.title}" else "Leave in $minsToLeave min for ${t.to.title}")
             .setContentText(listOfNotNull("${t.travelMinutes} min", t.to.location, "arrive ${t.to.start.format(time)}").joinToString(" · "))
@@ -418,6 +424,7 @@ object Notifications {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val n = NotificationCompat.Builder(context, Channels.BRIEF)
+            .ownGroup("amnesty")
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("$count stale to-do${if (count == 1) "" else "s"}")
             .setContentText("Two minutes to sweep them and start the week lighter")
@@ -435,6 +442,7 @@ object Notifications {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val n = NotificationCompat.Builder(context, Channels.BRIEF)
+            .ownGroup("brief")
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(brief.first)
             .setContentText(brief.second.lineSequence().firstOrNull().orEmpty())
@@ -457,6 +465,7 @@ object Notifications {
             t.to.location?.let { if (t.leaveBy != null) append("\n$it") }
         }
         val n = NotificationCompat.Builder(context, Channels.TRANSITIONS)
+            .ownGroup("transition")
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(text)
