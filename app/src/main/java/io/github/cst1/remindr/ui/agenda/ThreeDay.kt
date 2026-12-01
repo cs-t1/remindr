@@ -16,10 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -44,56 +42,85 @@ import io.github.cst1.remindr.ui.common.timeFormat
 import io.github.cst1.remindr.ui.theme.calendarTint
 import io.github.cst1.remindr.ui.theme.energyTint
 import kotlinx.coroutines.delay
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.ScrollableState
+import androidx.compose.foundation.gestures.rememberScrollableState
+import androidx.compose.foundation.gestures.scrollable
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.format.TextStyle
-import java.util.Locale
 
 private const val FIRST_HOUR = 0
+private const val MIN_HOUR_DP = 24f
+private const val MAX_HOUR_DP = 160f
 private const val LAST_HOUR = 24
 
 @Composable
 fun ThreeDayPager(days: List<AgendaDay>, pager: PagerState, onOpen: (AgendaItem) -> Unit, modifier: Modifier = Modifier) {
-    val scroll = rememberScrollState()
-    val hourHeight = if (LocalDense.current.dense) 40.dp else 56.dp
-    val px = with(LocalDensity.current) { hourHeight.toPx() }
-    LaunchedEffect(Unit) { scroll.scrollTo(((LocalDateTime.now().hour - 1).coerceAtLeast(0) * px).toInt()) }
+    val base = if (LocalDense.current.dense) 40f else 56f
+    var hourDp by rememberSaveable { mutableFloatStateOf(base) }
+    var offset by rememberSaveable { mutableFloatStateOf(-1f) }
+    var viewport by remember { mutableFloatStateOf(0f) }
+    val density = LocalDensity.current.density
+    fun maxOffset() = (hourDp * density * (LAST_HOUR - FIRST_HOUR) - viewport).coerceAtLeast(0f)
+    val scroll = rememberScrollableState { delta ->
+        val old = offset
+        offset = (offset - delta).coerceIn(0f, maxOffset())
+        old - offset
+    }
+    val grid = Grid(
+        hourHeight = hourDp.dp,
+        offset = { offset },
+        scroll = scroll,
+        onViewport = { h ->
+            viewport = h.toFloat()
+            val start = if (offset < 0f) (LocalDateTime.now().hour - 1).coerceAtLeast(0) * hourDp * density else offset
+            offset = start.coerceIn(0f, maxOffset())
+        },
+        onZoom = { zoom, anchor ->
+            val before = hourDp
+            hourDp = (hourDp * zoom).coerceIn(MIN_HOUR_DP, MAX_HOUR_DP)
+            offset = ((offset + anchor) * (hourDp / before) - anchor).coerceIn(0f, maxOffset())
+        },
+    )
     HorizontalPager(state = pager, modifier = modifier, beyondViewportPageCount = 1) { page ->
-        val window = days.drop(page).take(3)
-        ThreeDay(window, scrollState = scroll, hourHeight = hourHeight, onOpen = onOpen)
+        ThreeDay(days.drop(page).take(3), grid, onOpen = onOpen)
     }
 }
 
+private class Grid(
+    val hourHeight: Dp,
+    val offset: () -> Float,
+    val scroll: ScrollableState,
+    val onViewport: (Int) -> Unit,
+    val onZoom: (zoom: Float, anchorY: Float) -> Unit,
+)
+
 @Composable
-private fun ThreeDay(window: List<AgendaDay>, scrollState: androidx.compose.foundation.ScrollState, hourHeight: Dp, onOpen: (AgendaItem) -> Unit) {
+private fun ThreeDay(window: List<AgendaDay>, grid: Grid, onOpen: (AgendaItem) -> Unit) {
     val today = LocalDate.now()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(60_000); now = System.currentTimeMillis() } }
+    val zoom by rememberUpdatedState(grid.onZoom)
+    val hourHeight = grid.hourHeight
     val gutter = 40.dp
     Column(Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
-        Row(Modifier.fillMaxWidth().padding(start = gutter)) {
-            window.forEach { day ->
-                val isToday = day.date == today
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(day.date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Box(
-                        Modifier.clip(CircleShape).background(if (isToday) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent)
-                            .padding(horizontal = 10.dp, vertical = 2.dp),
-                    ) {
-                        Text(
-                            day.date.dayOfMonth.toString(),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = if (isToday) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                }
-            }
-        }
         val allDay = window.map { d -> d.items.filter { it.allDay || (it is AgendaItem.Reminder && it.start == null) } }
         if (allDay.any { it.isNotEmpty() }) {
-            Row(Modifier.fillMaxWidth().padding(start = gutter, top = 4.dp)) {
+            Row(Modifier.fillMaxWidth().padding(start = gutter)) {
                 allDay.forEach { items ->
                     Column(Modifier.weight(1f).padding(horizontal = 2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         items.take(3).forEach { Chip(it, onOpen) }
@@ -103,16 +130,39 @@ private fun ThreeDay(window: List<AgendaDay>, scrollState: androidx.compose.foun
             }
         }
         HorizontalDivider(Modifier.padding(top = 6.dp))
-        Row(Modifier.fillMaxSize().verticalScroll(scrollState)) {
-            Column(Modifier.width(gutter)) {
-                (FIRST_HOUR until LAST_HOUR).forEach { h ->
-                    Box(Modifier.height(hourHeight), contentAlignment = Alignment.TopEnd) {
-                        if (h > 0) Text("%02d".format(h), Modifier.padding(end = 6.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Box(
+            Modifier.fillMaxSize().clipToBounds()
+                .onSizeChanged { grid.onViewport(it.height) }
+                .scrollable(grid.scroll, Orientation.Vertical)
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        do {
+                            val event = awaitPointerEvent()
+                            if (event.changes.count { it.pressed } >= 2) {
+                                val z = event.calculateZoom()
+                                if (z != 1f) zoom(z, event.calculateCentroid(useCurrent = true).y)
+                                event.changes.forEach { it.consume() }
+                            }
+                        } while (event.changes.any { it.pressed })
+                    }
+                },
+        ) {
+            Row(
+                Modifier.fillMaxWidth()
+                    .wrapContentHeight(Alignment.Top, unbounded = true)
+                    .offset { IntOffset(0, -grid.offset().roundToInt()) },
+            ) {
+                Column(Modifier.width(gutter)) {
+                    (FIRST_HOUR until LAST_HOUR).forEach { h ->
+                        Box(Modifier.height(hourHeight), contentAlignment = Alignment.TopEnd) {
+                            if (h > 0) Text("%02d".format(h), Modifier.padding(end = 6.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
-            }
-            window.forEach { day ->
-                DayColumn(day, hourHeight, isToday = day.date == today, now = now, onOpen = onOpen, modifier = Modifier.weight(1f))
+                window.forEach { day ->
+                    DayColumn(day, hourHeight, isToday = day.date == today, now = now, onOpen = onOpen, modifier = Modifier.weight(1f))
+                }
             }
         }
     }
