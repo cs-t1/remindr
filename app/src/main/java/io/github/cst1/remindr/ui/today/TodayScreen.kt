@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bolt
@@ -76,7 +77,13 @@ fun TodayScreen(onOpenSettings: () -> Unit, onOpenPlan: () -> Unit, request: Pai
     var pickAlarm by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
-    LaunchedEffect(sharedText) { sharedText?.let(vm.quickAdd::onText) }
+    val adding = androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(sharedText) {
+        sharedText?.let {
+            vm.quickAdd.onText(it)
+            adding.value = true
+        }
+    }
     LaunchedEffect(request) {
         when (request?.first) {
             io.github.cst1.remindr.MainActivity.REQUEST_ENERGY -> energySheet = true
@@ -84,19 +91,19 @@ fun TodayScreen(onOpenSettings: () -> Unit, onOpenPlan: () -> Unit, request: Pai
         }
     }
 
-    QuickAddScaffold(vm.quickAdd, snackbar, request) { padding ->
+    QuickAddScaffold(vm.quickAdd, snackbar, request, expanded = adding) { padding ->
         BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
             val twoPane = maxWidth >= 600.dp
             val bentoColumns = if (maxWidth >= 900.dp) 2 else 1
             if (twoPane) {
                 Row(Modifier.fillMaxSize()) {
                     Bento(state, Modifier.weight(1f), columns = bentoColumns, onOpenSettings, onOpenPlan,
-                        { energySheet = true }, { sleepSheet = true }, { openItem = it }, vm::toggle, showToday = false, onAmnesty = { amnesty = true }, onTake = vm::take, onHabits = { habits = true }, onAlarm = { pickAlarm = true })
+                        { energySheet = true }, { sleepSheet = true }, { openItem = it }, vm::toggle, showToday = false, onAmnesty = { amnesty = true }, onTake = vm::take, onHabits = { habits = true }, onAlarm = { pickAlarm = true }, onAdd = { adding.value = !adding.value })
                     AgendaList(agendaVm, Modifier.weight(1f).padding(end = 16.dp), onOpen = { openItem = it })
                 }
             } else {
                 Bento(state, Modifier.fillMaxSize(), columns = 1, onOpenSettings, onOpenPlan,
-                    { energySheet = true }, { sleepSheet = true }, { openItem = it }, vm::toggle, showToday = true, onAmnesty = { amnesty = true }, onTake = vm::take, onHabits = { habits = true }, onAlarm = { pickAlarm = true })
+                    { energySheet = true }, { sleepSheet = true }, { openItem = it }, vm::toggle, showToday = true, onAmnesty = { amnesty = true }, onTake = vm::take, onHabits = { habits = true }, onAlarm = { pickAlarm = true }, onAdd = { adding.value = !adding.value })
             }
         }
     }
@@ -125,6 +132,7 @@ private fun Bento(
     onTake: (io.github.cst1.remindr.domain.Intake) -> Unit = {},
     onHabits: () -> Unit = {},
     onAlarm: () -> Unit = {},
+    onAdd: () -> Unit = {},
 ) {
     val full = GridItemSpan(columns * 2)
     LazyVerticalGrid(
@@ -134,7 +142,7 @@ private fun Bento(
         verticalArrangement = Arrangement.spacedBy(LocalDense.current.gap),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(LocalDense.current.gutter),
     ) {
-        item(span = { full }) { Header(onOpenSettings) }
+        item(span = { full }) { Header(onOpenSettings, onAdd) }
         s.focus?.let { f -> item(span = { full }) { FocusTile(f) } }
         item { EnergyTile(s, onEnergy) }
         item { SleepTile(s, onSleep) }
@@ -190,7 +198,7 @@ private fun Bento(
 }
 
 @Composable
-private fun Header(onOpenSettings: () -> Unit) {
+private fun Header(onOpenSettings: () -> Unit, onAdd: () -> Unit) {
     val today = LocalDate.now()
     Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
         Text(today.dayOfMonth.toString(), style = if (LocalDense.current.dense) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary)
@@ -198,6 +206,9 @@ private fun Header(onOpenSettings: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(today.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault()), style = MaterialTheme.typography.titleMedium)
             Text(today.month.getDisplayName(TextStyle.FULL, Locale.getDefault()), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (!LocalDense.current.dense) {
+            androidx.compose.material3.FilledTonalIconButton(onClick = onAdd) { Icon(Icons.Rounded.Add, contentDescription = "New") }
         }
         IconButton(onClick = onOpenSettings) { Icon(Icons.Rounded.Settings, contentDescription = "Settings") }
     }

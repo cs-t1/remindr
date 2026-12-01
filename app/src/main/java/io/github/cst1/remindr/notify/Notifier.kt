@@ -89,6 +89,7 @@ object Actions {
     const val FOCUS_STOP = "remindr.FOCUS_STOP"
     const val CHECK_IN_NUDGE = "remindr.CHECK_IN_NUDGE"
     const val CHECK_IN_LOG = "remindr.CHECK_IN_LOG"
+    const val WIDGET_TICK = "remindr.WIDGET_TICK"
     const val EXTRA_ID = "id"
     const val EXTRA_MINUTES = "minutes"
     const val EXTRA_ENERGY = "energy"
@@ -128,8 +129,28 @@ class Scheduler(private val context: Context) {
         alarms.cancel(pending(Actions.REMINDER_FIRE, id.toInt()) { putExtra(Actions.EXTRA_ID, id) })
     }
 
-    fun scheduleNextUp(at: Instant) {
-        exact(at.toEpochMilli(), pending(Actions.NEXT_UP, NEXT_UP_CODE))
+    fun scheduleLiveRefresh(at: Instant?) {
+        val pi = pending(Actions.NEXT_UP, NEXT_UP_CODE)
+        when {
+            at == null -> alarms.cancel(pi)
+            Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms() -> alarms.setExact(AlarmManager.RTC, at.toEpochMilli(), pi)
+            else -> alarms.setWindow(AlarmManager.RTC, at.toEpochMilli(), 60_000, pi)
+        }
+    }
+
+    fun scheduleLiveAlert(at: Instant?) {
+        val pi = pending(Actions.NEXT_UP, NEXT_UP_ALERT_CODE)
+        if (at == null) alarms.cancel(pi) else exact(at.toEpochMilli(), pi)
+    }
+
+    fun scheduleWidgetTick(on: Boolean) {
+        val pi = pending(Actions.WIDGET_TICK, WIDGET_CODE)
+        if (!on) {
+            alarms.cancel(pi)
+            return
+        }
+        val every = AlarmManager.INTERVAL_HALF_HOUR
+        alarms.setInexactRepeating(AlarmManager.RTC, System.currentTimeMillis() + every, every, pi)
     }
 
     fun scheduleTransition(at: Instant?) {
@@ -175,6 +196,8 @@ class Scheduler(private val context: Context) {
         const val MORNING_CODE = 900_003
         const val FOCUS_CODE = 900_004
         const val AMNESTY_CODE = 900_005
+        const val NEXT_UP_ALERT_CODE = 900_006
+        const val WIDGET_CODE = 900_007
         val CHECK_IN_HOURS = listOf(10, 14, 18)
     }
 }
@@ -231,6 +254,7 @@ class AlarmReceiver : BroadcastReceiver() {
                 NotificationManagerCompat.from(app).cancel(Notifications.CHECK_IN_ID)
                 c.refreshWidgets()
             }
+            Actions.WIDGET_TICK -> c.refreshWidgets()
             Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED,
             Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED,
             AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED -> c.rescheduleAll()
@@ -320,6 +344,8 @@ object Notifications {
             .setContentText(listOfNotNull(range, event.location).joinToString(" · "))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setTimeoutAfter(Duration.between(now, event.end).toMillis().coerceAtLeast(1_000))
             .setCategory(NotificationCompat.CATEGORY_EVENT)
             .setContentIntent(openApp(context))
             .setStyle(style)
@@ -328,12 +354,19 @@ object Notifications {
             .setWhen(if (started) event.end.toEpochMilli() else event.begin.toEpochMilli())
             .setUsesChronometer(true)
             .setChronometerCountDown(true)
+        event.meetLink?.let { link ->
+            val join = PendingIntent.getActivity(
+                context, 6, Intent(Intent.ACTION_VIEW, android.net.Uri.parse(link)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            b.addAction(0, "Join Meet", join)
+        }
         runCatching { NotificationManagerCompat.from(context).notify(NEXT_UP_ID, b.build()) }
     }
 
     fun clearNextUp(context: Context) = NotificationManagerCompat.from(context).cancel(NEXT_UP_ID)
 
-    fun commute(context: Context, t: Transition, now: java.time.LocalDateTime) {
+    fun commute(context: Context, t: Transition, now: java.time.LocalDateTime, alert: Boolean) {
         if (!canPost(context)) return
         val leaveBy = t.leaveBy ?: return
         val zone = ZoneId.systemDefault()
@@ -358,7 +391,9 @@ object Notifications {
             .setContentTitle(if (leaving) "Leave now for ${t.to.title}" else "Leave in $minsToLeave min for ${t.to.title}")
             .setContentText(listOfNotNull("${t.travelMinutes} min", t.to.location, "arrive ${t.to.start.format(time)}").joinToString(" · "))
             .setOngoing(true)
-            .setOnlyAlertOnce(!leaving)
+            .setOnlyAlertOnce(!alert)
+            .setSilent(!alert)
+            .setTimeoutAfter(Duration.between(now, t.to.start).toMillis().coerceAtLeast(1_000))
             .setCategory(NotificationCompat.CATEGORY_NAVIGATION)
             .setContentIntent(openApp(context))
             .setStyle(style)
@@ -436,35 +471,39 @@ class NextUpController(
     private val context: Context,
     private val container: io.github.cst1.remindr.AppContainer,
 ) {
+    private val prefs = context.getSharedPreferences("live", Context.MODE_PRIVATE)
+
     suspend fun refresh(fireTransition: Boolean = false) {
         val settings = container.settings.current()
         val now = Instant.now()
         val zone = ZoneId.systemDefault()
         val events = container.calendar.instances(now.minus(Duration.ofHours(12)), now.plus(Duration.ofDays(2)))
-            .filter { !it.allDay && it.end.isAfter(now) && it.calendarId !in settings.hiddenCalendars }
-        transitions(settings, events, now, zone, fireTransition)
-        if (!settings.nextUpLiveUpdates) {
-            Notifications.clearNextUp(context)
-            return
-        }
-        val current = events.firstOrNull { !it.begin.isAfter(now) }
-        val next = events.firstOrNull { it.begin.isAfter(now) }
-        val lead = Duration.ofMinutes(LEAD_MINUTES)
-        val show = when {
-            next != null && Duration.between(now, next.begin) <= lead -> next
-            current != null -> current
-            else -> null
-        }
-        if (show != null) Notifications.nextUp(context, show, now) else Notifications.clearNextUp(context)
-
-        val wakeups = buildList {
-            if (show != null) {
-                if (show.begin.isAfter(now)) add(show.begin) else add(now.plus(Duration.ofMinutes(TICK_MINUTES)))
-                add(show.end)
+            .filter { !it.allDay && !it.declined && it.end.isAfter(now) && it.calendarId !in settings.hiddenCalendars }
+        val quiet = mutableListOf<Instant>()
+        val alerts = mutableListOf<Instant>()
+        transitions(settings, events, now, zone, fireTransition, quiet, alerts)
+        if (settings.nextUpLiveUpdates) {
+            val current = events.firstOrNull { !it.begin.isAfter(now) }
+            val next = events.firstOrNull { it.begin.isAfter(now) }
+            val lead = Duration.ofMinutes(LEAD_MINUTES)
+            val show = when {
+                next != null && Duration.between(now, next.begin) <= lead -> next
+                current != null -> current
+                else -> null
             }
-            next?.let { add(it.begin.minus(lead)) }
-        }.filter { it.isAfter(now) }
-        wakeups.minOrNull()?.let { container.scheduler.scheduleNextUp(it) }
+            if (show != null) {
+                Notifications.nextUp(context, show, now)
+                quiet += if (show.begin.isAfter(now)) show.begin else now.plus(Duration.ofMinutes(TICK_MINUTES))
+                quiet += show.end
+            } else {
+                Notifications.clearNextUp(context)
+            }
+            next?.let { quiet += it.begin.minus(lead) }
+        } else {
+            Notifications.clearNextUp(context)
+        }
+        container.scheduler.scheduleLiveRefresh(quiet.filter { it.isAfter(now) }.minOrNull())
+        container.scheduler.scheduleLiveAlert(alerts.filter { it.isAfter(now) }.minOrNull())
     }
 
     private suspend fun transitions(
@@ -473,6 +512,8 @@ class NextUpController(
         now: Instant,
         zone: ZoneId,
         fire: Boolean,
+        quiet: MutableList<Instant>,
+        alerts: MutableList<Instant>,
     ) {
         if (!settings.transitionNudges) {
             container.scheduler.scheduleTransition(null)
@@ -511,24 +552,30 @@ class NextUpController(
                 if (travel > 0) to.start.minusMinutes(travel.toLong()).let { Transition(it, from, to, it, travel) } else null
             }
         val leaveBy = trip?.leaveBy
-        if (trip != null && leaveBy != null && !nowLocal.isBefore(leaveBy.minusMinutes(COMMUTE_LEAD_MINUTES)) && nowLocal.isBefore(trip.to.start)) {
-            Notifications.commute(context, trip, nowLocal)
+        if (trip == null || leaveBy == null) {
+            Notifications.clearCommute(context)
+            return
+        }
+        val showFrom = leaveBy.minusMinutes(COMMUTE_LEAD_MINUTES)
+        if (!nowLocal.isBefore(showFrom) && nowLocal.isBefore(trip.to.start)) {
+            val leaving = !nowLocal.isBefore(leaveBy)
+            val alert = leaving && prefs.getString(KEY_LEAVE_ALERTED, null) != trip.to.key
+            if (alert) prefs.edit().putString(KEY_LEAVE_ALERTED, trip.to.key).apply()
+            Notifications.commute(context, trip, nowLocal, alert)
+            quiet += now.plus(Duration.ofMinutes(TICK_MINUTES))
         } else {
             Notifications.clearCommute(context)
         }
-        if (trip != null && leaveBy != null) {
-            listOf(leaveBy.minusMinutes(COMMUTE_LEAD_MINUTES), leaveBy, trip.to.start)
-                .map { it.atZone(zone).toInstant() }
-                .filter { it.isAfter(now) }
-                .minOrNull()
-                ?.let { container.scheduler.scheduleNextUp(it) }
-        }
+        quiet += showFrom.atZone(zone).toInstant()
+        quiet += trip.to.start.atZone(zone).toInstant()
+        alerts += leaveBy.atZone(zone).toInstant()
     }
 
     companion object {
         const val LEAD_MINUTES = 15L
         const val COMMUTE_LEAD_MINUTES = 15L
         const val TICK_MINUTES = 5L
+        private const val KEY_LEAVE_ALERTED = "leave_alerted"
     }
 }
 

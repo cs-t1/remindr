@@ -1,6 +1,7 @@
 package io.github.cst1.remindr.data.calendar
 
 import io.github.cst1.remindr.domain.EnergyMarker
+import io.github.cst1.remindr.domain.MeetLink
 import android.Manifest
 import android.content.ContentUris
 import android.content.ContentValues
@@ -51,8 +52,15 @@ data class CalendarEvent(
     val energy: Energy?,
     val recurring: Boolean = false,
     val writable: Boolean = false,
+    val selfStatus: Int = CalendarContract.Attendees.ATTENDEE_STATUS_NONE,
+    val organizer: String? = null,
+    val owner: String? = null,
 ) {
     val movable: Boolean get() = writable && !recurring && !allDay
+    val invited: Boolean
+        get() = selfStatus != CalendarContract.Attendees.ATTENDEE_STATUS_NONE && !organizer.isNullOrBlank() && !organizer.equals(owner, ignoreCase = true)
+    val declined: Boolean get() = invited && selfStatus == CalendarContract.Attendees.ATTENDEE_STATUS_DECLINED
+    val meetLink: String? get() = MeetLink.find(location, description, title)
 }
 
 data class NewEvent(
@@ -133,6 +141,7 @@ class CalendarRepository(private val context: Context) {
             Instances.EVENT_ID, Instances.CALENDAR_ID, Instances.TITLE, Instances.BEGIN, Instances.END,
             Instances.ALL_DAY, Instances.EVENT_LOCATION, Instances.DESCRIPTION, Instances.DISPLAY_COLOR,
             Instances.CALENDAR_DISPLAY_NAME, Instances.VISIBLE, Instances.RRULE, Instances.CALENDAR_ACCESS_LEVEL,
+            Instances.SELF_ATTENDEE_STATUS, Instances.ORGANIZER, Instances.OWNER_ACCOUNT,
         )
         val events = resolver.query(uri, projection, null, null, "${Instances.BEGIN} ASC")?.use { c ->
             buildList {
@@ -155,6 +164,9 @@ class CalendarRepository(private val context: Context) {
                             energy = EnergyMarker.read(description),
                             recurring = !c.getString(11).isNullOrBlank(),
                             writable = c.getInt(12) >= Calendars.CAL_ACCESS_CONTRIBUTOR,
+                            selfStatus = c.getInt(13),
+                            organizer = c.getString(14),
+                            owner = c.getString(15),
                         ),
                     )
                 }
@@ -262,6 +274,18 @@ class CalendarRepository(private val context: Context) {
             },
             null, null,
         )
+    }
+
+    suspend fun respond(event: CalendarEvent, status: Int): Boolean = withContext(Dispatchers.IO) {
+        val owner = event.owner ?: return@withContext false
+        runCatching {
+            resolver.update(
+                CalendarContract.Attendees.CONTENT_URI,
+                ContentValues().apply { put(CalendarContract.Attendees.ATTENDEE_STATUS, status) },
+                "${CalendarContract.Attendees.EVENT_ID} = ? AND LOWER(${CalendarContract.Attendees.ATTENDEE_EMAIL}) = LOWER(?)",
+                arrayOf(event.eventId.toString(), owner),
+            ) > 0
+        }.getOrDefault(false)
     }
 
     suspend fun delete(eventId: Long) = withContext(Dispatchers.IO) {

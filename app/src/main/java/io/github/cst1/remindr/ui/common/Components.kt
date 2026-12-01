@@ -21,6 +21,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.ui.draw.alpha
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
@@ -191,23 +193,43 @@ fun SoftCard(item: AgendaItem, onClick: () -> Unit, onToggle: (() -> Unit)? = nu
     when (item) {
         is AgendaItem.Event -> {
             val tint = calendarTint(item.event.color)
+            val declined = item.event.declined
             Surface(
                 onClick = onClick,
-                modifier = modifier.fillMaxWidth(),
+                modifier = modifier.fillMaxWidth().then(if (declined) Modifier.alpha(0.55f) else Modifier),
                 shape = MaterialTheme.shapes.medium,
                 color = tint.container,
                 contentColor = tint.content,
             ) {
                 Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(item.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            item.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            textDecoration = if (declined) androidx.compose.ui.text.style.TextDecoration.LineThrough else null,
+                        )
                         val sub = listOfNotNull(
                             if (item.allDay) "All day" else "${item.start.format(timeFormat)} – ${item.end.format(timeFormat)}",
                             item.event.location,
                         ).joinToString(" · ")
                         Text(sub, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (item.event.invited && item.event.selfStatus == android.provider.CalendarContract.Attendees.ATTENDEE_STATUS_INVITED) {
+                            Text(
+                                "Invitation · tap to reply",
+                                modifier = Modifier.padding(top = 4.dp).clip(CircleShape).background(tint.content.copy(alpha = 0.12f)).padding(horizontal = 8.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
                     }
                     item.energy?.let { Spacer(Modifier.width(8.dp)); Text(it.emoji) }
+                    val meet = item.meet
+                    if (meet != null && !declined && (item.allDay || item.end.isAfter(LocalDateTime.now()))) {
+                        Spacer(Modifier.width(8.dp))
+                        JoinButton(meet, tint.content, tint.container)
+                    }
                 }
             }
         }
@@ -241,6 +263,27 @@ fun SoftCard(item: AgendaItem, onClick: () -> Unit, onToggle: (() -> Unit)? = nu
                 }
             }
         }
+    }
+}
+
+@Composable
+fun JoinButton(link: String, container: Color, content: Color, modifier: Modifier = Modifier) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.material3.Button(
+        onClick = { context.openLink(link) },
+        modifier = modifier.height(34.dp),
+        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = container, contentColor = content),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
+    ) {
+        Icon(Icons.Rounded.Videocam, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Join", style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+fun android.content.Context.openLink(link: String) {
+    runCatching {
+        startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(link)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 }
 

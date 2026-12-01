@@ -109,6 +109,11 @@
             </intent-filter>
         </receiver>
 
+        <service
+            android:name=".notify.CalendarWatch"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <receiver
             android:name=".widget.AgendaWidgetReceiver"
             android:exported="true"

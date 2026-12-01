@@ -100,8 +100,10 @@ enum class Tab(val route: String, val label: String, val icon: ImageVector) {
 
 @Composable
 private fun Root(shared: String?, startTab: String?, request: Pair<String, Long>?) {
-    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
     val context = androidx.compose.ui.platform.LocalContext.current
+    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        io.github.cst1.remindr.notify.CalendarWatch.ensure(context)
+    }
     LaunchedEffect(Unit) {
         permissions.launch(
             buildList {

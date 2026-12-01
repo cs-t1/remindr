@@ -25,14 +25,23 @@ import android.content.Intent
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.focus.FocusRequester
 import io.github.cst1.remindr.MainActivity
 import io.github.cst1.remindr.ui.common.LocalDense
 import io.github.cst1.remindr.ui.common.QuickAddBar
 
 @Composable
-fun QuickAddScaffold(qa: QuickAdd, snackbar: SnackbarHostState, request: Pair<String, Long>?, content: @Composable (PaddingValues) -> Unit) {
+fun QuickAddScaffold(
+    qa: QuickAdd,
+    snackbar: SnackbarHostState,
+    request: Pair<String, Long>?,
+    expanded: MutableState<Boolean>? = null,
+    content: @Composable (PaddingValues) -> Unit,
+) {
     val dense = LocalDense.current
     val text by qa.text.collectAsStateWithLifecycle()
     val preview by qa.preview.collectAsStateWithLifecycle()
@@ -43,18 +52,33 @@ fun QuickAddScaffold(qa: QuickAdd, snackbar: SnackbarHostState, request: Pair<St
     val voice = rememberVoiceInput { qa.onText(it) }
     LaunchedEffect(request) {
         when (request?.first) {
-            MainActivity.REQUEST_QUICK_ADD -> if (dense.dense) sheet = true else runCatching { focus.requestFocus() }
+            MainActivity.REQUEST_QUICK_ADD -> when {
+                dense.dense -> sheet = true
+                expanded != null -> expanded.value = true
+                else -> runCatching { focus.requestFocus() }
+            }
             MainActivity.REQUEST_VOICE -> voice()
         }
+    }
+
+    val open = expanded?.value ?: true
+    if (expanded != null && !dense.dense) {
+        LaunchedEffect(open) {
+            if (open) {
+                withFrameNanos { }
+                runCatching { focus.requestFocus() }
+            }
+        }
+        BackHandler(enabled = open) { expanded.value = false }
     }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            if (!dense.dense) {
+            if (!dense.dense && open) {
                 QuickAddBar(
                     text = text, onText = qa::onText, preview = preview, aiAvailable = ai, busy = busy,
-                    onSubmit = { qa.submit() }, onAi = qa::ai, onVoice = voice,
+                    onSubmit = { qa.submit(); expanded?.value = false }, onAi = qa::ai, onVoice = voice,
                     modifier = Modifier.imePadding().padding(horizontal = dense.gutter, vertical = dense.gap),
                     focusRequester = focus,
                 )

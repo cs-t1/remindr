@@ -136,6 +136,9 @@ class AgendaWidget : GlanceAppWidget() {
             return LocalDate.ofEpochDay(day)
         }
 
+        suspend fun placed(context: Context): Boolean =
+            runCatching { GlanceAppWidgetManager(context).getGlanceIds(AgendaWidget::class.java).isNotEmpty() }.getOrDefault(false)
+
         suspend fun refresh(context: Context) {
             GlanceAppWidgetManager(context).getGlanceIds(AgendaWidget::class.java).forEach { id ->
                 updateAppWidgetState(context, id) { it[STAMP] = System.currentTimeMillis() }
@@ -541,16 +544,32 @@ class CompleteReminderAction : ActionCallback {
 
 class AgendaWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = AgendaWidget()
+
+    override fun onEnabled(context: Context) {
+        super.onEnabled(context)
+        context.container.scheduler.scheduleWidgetTick(true)
+    }
+
+    override fun onDisabled(context: Context) {
+        super.onDisabled(context)
+        context.container.scheduler.scheduleWidgetTick(false)
+    }
 }
 
 object WidgetPreviews {
-    suspend fun publish(context: Context) {
+    private const val KEY_VERSION = "previews_version"
+
+    suspend fun publishIfStale(context: Context) {
         if (Build.VERSION.SDK_INT < 35) return
-        runCatching {
+        val version = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode }.getOrNull() ?: return
+        val prefs = context.getSharedPreferences("widget", Context.MODE_PRIVATE)
+        if (prefs.getLong(KEY_VERSION, -1) == version) return
+        val result = runCatching {
             GlanceAppWidgetManager(context).setWidgetPreviews(
                 AgendaWidgetReceiver::class,
                 intSetOf(AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN),
             )
-        }
+        }.getOrNull()
+        if (result == GlanceAppWidgetManager.SET_WIDGET_PREVIEWS_RESULT_SUCCESS) prefs.edit().putLong(KEY_VERSION, version).apply()
     }
 }

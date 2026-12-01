@@ -281,6 +281,33 @@ private fun EventDetail(item: AgendaItem.Event, onDone: () -> Unit) {
         val clean = io.github.cst1.remindr.domain.EnergyMarker.write(d, null)
         if (clean.isNotBlank()) Text(clean, style = MaterialTheme.typography.bodyMedium)
     }
+    item.meet?.let { link ->
+        io.github.cst1.remindr.ui.common.JoinButton(link, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary)
+    }
+    if (e.invited) {
+        val replies = listOf(
+            CalendarContract.Attendees.ATTENDEE_STATUS_ACCEPTED,
+            CalendarContract.Attendees.ATTENDEE_STATUS_TENTATIVE,
+            CalendarContract.Attendees.ATTENDEE_STATUS_DECLINED,
+        )
+        var status by remember { mutableStateOf(e.selfStatus) }
+        var failed by remember { mutableStateOf(false) }
+        Text("Your reply", style = MaterialTheme.typography.labelLarge)
+        io.github.cst1.remindr.ui.common.ChoiceRow(listOf("Going", "Maybe", "Not going"), replies.indexOf(status), { i ->
+            scope.launch {
+                val ok = c.calendar.respond(e, replies[i])
+                failed = !ok
+                if (ok) {
+                    status = replies[i]
+                    c.nextUp.refresh()
+                }
+            }
+        })
+        when {
+            failed -> Text("Couldn't save your reply. This calendar may not let remindr change it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            e.recurring -> Text("Your reply applies to every occurrence.", style = MaterialTheme.typography.bodySmall)
+        }
+    }
     Text("Energy", style = MaterialTheme.typography.labelLarge)
     EnergyPicker(energy, { new ->
         energy = new

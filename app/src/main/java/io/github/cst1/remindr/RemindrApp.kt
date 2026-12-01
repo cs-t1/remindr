@@ -22,6 +22,7 @@ import io.github.cst1.remindr.domain.Repeat
 import io.github.cst1.remindr.domain.parse.EntryKind
 import io.github.cst1.remindr.domain.parse.ParsedEntry
 import io.github.cst1.remindr.domain.parse.QuickParser
+import io.github.cst1.remindr.notify.CalendarWatch
 import io.github.cst1.remindr.notify.Channels
 import io.github.cst1.remindr.notify.NextUpController
 import io.github.cst1.remindr.notify.Scheduler
@@ -31,10 +32,7 @@ import io.github.cst1.remindr.widget.WidgetPreviews
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
@@ -47,17 +45,7 @@ class RemindrApp : Application() {
         super.onCreate()
         container = AppContainer(this)
         Channels.create(this)
-        container.scope.launch {
-            container.rescheduleAll()
-            WidgetPreviews.publish(this@RemindrApp)
-        }
-        container.scope.launch {
-            container.calendar.changes().drop(1).debounce(1500).collect {
-                container.nextUp.refresh()
-                container.wake.refresh()
-                container.refreshWidgets()
-            }
-        }
+        CalendarWatch.ensure(this)
     }
 }
 
@@ -107,6 +95,9 @@ class AppContainer(val context: Context) {
         scheduler.scheduleAmnesty()
         wake.refresh()
         nextUp.refresh()
+        scheduler.scheduleWidgetTick(AgendaWidget.placed(context))
+        CalendarWatch.ensure(context)
+        WidgetPreviews.publishIfStale(context)
     }
 
     suspend fun morningBrief(): Pair<String, String> {

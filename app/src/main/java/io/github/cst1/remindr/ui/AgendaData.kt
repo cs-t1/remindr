@@ -23,6 +23,7 @@ sealed interface AgendaItem {
         val end: LocalDateTime = event.end.atZone(zone).toLocalDateTime()
         override val allDay = event.allDay
         override val energy = event.energy
+        val meet: String? = event.meetLink
     }
 
     data class Reminder(val reminder: ReminderEntity, val zone: ZoneId) : AgendaItem {

@@ -59,6 +59,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
+import androidx.lifecycle.repeatOnLifecycle
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -113,7 +114,15 @@ private class Grid(
 private fun ThreeDay(window: List<AgendaDay>, grid: Grid, onOpen: (AgendaItem) -> Unit, onMore: (LocalDate) -> Unit) {
     val today = LocalDate.now()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) { while (true) { delay(60_000); now = System.currentTimeMillis() } }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (true) {
+                now = System.currentTimeMillis()
+                delay(60_000)
+            }
+        }
+    }
     val zoom by rememberUpdatedState(grid.onZoom)
     val hourHeight = grid.hourHeight
     val gutter = 40.dp

@@ -14,9 +14,12 @@ import io.github.cst1.remindr.ui.AgendaItem
 import io.github.cst1.remindr.ui.QuickAdd
 import io.github.cst1.remindr.ui.habits.habitProgress
 import io.github.cst1.remindr.ui.loadAgenda
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -42,40 +45,35 @@ data class TodayState(
 )
 
 class TodayViewModel(private val c: AppContainer) : ViewModel() {
-    private val _state = MutableStateFlow(TodayState())
-    val state: StateFlow<TodayState> = _state
+    private val pokes = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val state: StateFlow<TodayState> = merge(
+        c.calendar.changes(),
+        c.reminders.open().map { },
+        c.db.checkIns().since(0).map { },
+        c.db.sleep().latestFlow().map { },
+        c.settings.settings.map { },
+        c.db.focus().activeFlow().map { },
+        pokes,
+    ).conflate().map { load() }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TodayState())
     val messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val quickAdd = QuickAdd(c, viewModelScope) { messages.tryEmit(it); refresh() }
 
-    init {
-        viewModelScope.launch {
-            merge(
-                c.calendar.changes(),
-                c.reminders.open().map { },
-                c.db.checkIns().since(0).map { },
-                c.db.sleep().latestFlow().map { },
-                c.settings.settings.map { },
-                c.db.focus().activeFlow().map { },
-            ).collect { load() }
-        }
-    }
-
     fun refresh() {
-        viewModelScope.launch { load() }
+        pokes.tryEmit(Unit)
     }
 
     fun setAlarm(at: LocalDateTime) {
         viewModelScope.launch {
-            c.wake.override(_state.value.alarm, at)
+            c.wake.override(state.value.alarm, at)
             messages.tryEmit("Alarm set for ${at.format(java.time.format.DateTimeFormatter.ofLocalizedTime(java.time.format.FormatStyle.SHORT))}")
-            load()
+            refresh()
         }
     }
 
     fun take(kind: io.github.cst1.remindr.domain.Intake) {
         viewModelScope.launch {
             messages.tryEmit("Logged: ${c.actions.logIntake(kind)}")
-            load()
+            refresh()
         }
     }
 
@@ -86,12 +84,12 @@ class TodayViewModel(private val c: AppContainer) : ViewModel() {
         }
     }
 
-    private suspend fun load() {
+    private suspend fun load(): TodayState {
         c.focus.expireStale()
         val now = LocalDateTime.now()
         val (energy, curve, checkIns) = c.energyNow()
         val day = c.loadAgenda(LocalDate.now(), 1).first()
-        val events = day.items.filterIsInstance<AgendaItem.Event>().filter { !it.allDay && it.end.isAfter(now) }
+        val events = day.items.filterIsInstance<AgendaItem.Event>().filter { !it.allDay && !it.event.declined && it.end.isAfter(now) }
         val next = events.firstOrNull { !it.start.isAfter(now) } ?: events.firstOrNull()
         val today = day.items.filter {
             when (it) {
@@ -111,7 +109,7 @@ class TodayViewModel(private val c: AppContainer) : ViewModel() {
         }
         val blocks = day.items.filterIsInstance<AgendaItem.Event>().filter { !it.allDay }
             .map { Block(it.title, it.start, it.end, it.energy) }
-        _state.value = TodayState(
+        return TodayState(
             freeGap = DayChecks.freeGap(blocks, now),
             focus = c.db.focus().active(),
             habits = c.habitProgress(),

@@ -3,20 +3,22 @@
 A calendar, notes and reminders app for Android 16, loosely inspired by Fantastical, built around energy levels and a daily plan advisor. Its smart parts run through [Hermes](https://hermes-agent.nousresearch.com/) (or any OpenAI-compatible server you point it at): the phone holds no model API keys, and Hermes signs in to whatever models it uses on your Mac.
 
 - **Today** — bento tiles: energy now, last night's sleep, next up, plan advisor, today's list. Two panes on wide or square screens; dense layout on small ones.
-- **Agenda** — soft cards tinted with each event's own calendar color, day pills, 60 days ahead; or a 3-day time grid you pinch to zoom and swipe through.
+- **Agenda** — soft cards tinted with each event's own calendar color, day pills, 60 days ahead; or a 3-day time grid you pinch to zoom and swipe through. Events with a Google Meet link get a Join button; invitations get Going / Maybe / Not going, and declined ones fade out.
 - **Plan** — chat with Hermes about today; proposals come back as cards you apply: slot a to-do, move a movable event, add a commute/break/focus block, a bedtime, a wake-up alarm. When Hermes needs permission or a clarification mid-run, it shows up as a card you answer. "Sync tasks" mirrors your Hermes kanban board as to-dos (tag a to-do #hermes to send it the other way). Hermes picks the calendar for each event.
 - **Notes** — standalone or attached to an event or reminder; list-detail on wide screens.
 - **Insights** — weekday × hour heatmap, typical day, AI-categorised "how often do I do X", a written analysis, and questions about your schedule.
-- **Quick add** — `Lunch with Sam friday 1pm at Café Flore !low`, `remind me to call mom in 2 hours`, `Gym every tuesday 7pm #health`, `note: trip ideas`. Parsed on-device; ✨ re-parses through Hermes.
+- **Quick add** — behind the + on Today and Agenda: `Lunch with Sam friday 1pm at Café Flore !low`, `remind me to call mom in 2 hours`, `Gym every tuesday 7pm #health`, `note: trip ideas`. Parsed on-device; ✨ re-parses through Hermes.
 - **Focus mode** — one task full screen with a countdown ring and what's next; a Live Update while it runs, and an overrun nudge.
 - **Plan vs reality** — focus sessions record how long things really take; slots and spread sessions are padded to match, and Insights shows the ratio.
 - **Break it down / spread / sweep** — Hermes splits a to-do into tiny steps (step one gets scheduled); "Spread before the due date" places work sessions in matching-energy slots; stale to-dos get a weekly amnesty sweep.
 - **Habits** — "Gym 3× a week": remindr finds the slots each week, one a day at most.
 - **Coffee and pills** — ☕ / ⚡ IR / ⏳ XR buttons log to a calendar you choose (same type within 15 minutes groups into one event: "2 XR pills") and shape the day's energy curve.
 - **Wake-up alarms** — events in a calendar named Alarms, or titled "Wake up…" / "⏰…", ring as real alarms over the lock screen, with your morning brief. Hermes can propose one.
-- **Notifications** — reminders with Done/Snooze, Android 16 Live Updates for your next event, your commute ("leave in 9 min") and focus, transition nudges ("wrap up X → Y at 13:00 · leave by 12:35"), a 7:30 morning brief with heads-ups (overbooked, no lunch, back-to-back), energy check-ins.
+- **Notifications** — reminders with Done/Snooze, Android 16 Live Updates for your next event (with a Join button for Meet calls), your commute ("leave in 9 min") and focus, transition nudges ("wrap up X → Y at 13:00 · leave by 12:35"), a 7:30 morning brief with heads-ups (overbooked, no lunch, back-to-back), energy check-ins.
 - **Capture anywhere** — Quick Settings tiles (Quick add, Log energy), app shortcuts, voice input, the share sheet.
 - **Widget** — Glance agenda widget (next up in small sizes, list and week strip in larger ones) with generated previews. Tap a day or the ‹ › arrows to look ahead, tap the date to come back; add it from Settings.
+
+Each block alerts at most once — the transition nudge, plus "leave now" when there's travel. The Live Updates stay silent and only refresh while the phone is awake, and calendar changes are picked up by a system job rather than a running listener, so remindr doesn't wake the phone between alerts.
 
 Events live in the Android Calendar Provider, so Google accounts and CalDAV (via DAVx⁵) sync them everywhere. Energy tags travel with each event as an `[energy: high]` line at the top of its description, so every synced client sees them.
 

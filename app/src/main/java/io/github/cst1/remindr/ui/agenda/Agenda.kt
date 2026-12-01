@@ -1,6 +1,7 @@
 package io.github.cst1.remindr.ui.agenda
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -52,9 +53,12 @@ import io.github.cst1.remindr.ui.common.QuickAddBar
 import io.github.cst1.remindr.ui.common.SoftCard
 import io.github.cst1.remindr.ui.loadAgenda
 import io.github.cst1.remindr.ui.sheets.ItemSheet
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
@@ -64,27 +68,20 @@ import java.time.format.TextStyle
 import java.util.Locale
 
 class AgendaViewModel(private val c: AppContainer) : ViewModel() {
-    private val _days = MutableStateFlow<List<AgendaDay>>(emptyList())
-    val days: StateFlow<List<AgendaDay>> = _days
+    private val pokes = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val days: StateFlow<List<AgendaDay>> = merge(c.calendar.changes(), c.reminders.open().map { }, c.settings.settings.map { }, pokes)
+        .conflate()
+        .map { c.loadAgenda(LocalDate.now(), DAYS) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val quickAdd = QuickAdd(c, viewModelScope) { messages.tryEmit(it); refresh() }
 
-    init {
-        viewModelScope.launch {
-            merge(c.calendar.changes(), c.reminders.open().map { }, c.settings.settings.map { }).collect { load() }
-        }
-    }
-
     fun refresh() {
-        viewModelScope.launch { load() }
+        pokes.tryEmit(Unit)
     }
 
     fun toggle(item: AgendaItem.Reminder) {
         viewModelScope.launch { c.actions.completeReminder(item.reminder.id) }
-    }
-
-    private suspend fun load() {
-        _days.value = c.loadAgenda(LocalDate.now(), DAYS)
     }
 
     companion object {
@@ -101,14 +98,15 @@ fun AgendaScreen(sharedText: String?) {
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
     LaunchedEffect(sharedText) { sharedText?.let(vm.quickAdd::onText) }
 
-    QuickAddScaffold(vm.quickAdd, snackbar, null) { padding ->
-        AgendaList(vm, Modifier.fillMaxSize().padding(padding), onOpen = { openItem = it }, header = true)
+    val adding = androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    QuickAddScaffold(vm.quickAdd, snackbar, null, expanded = adding) { padding ->
+        AgendaList(vm, Modifier.fillMaxSize().padding(padding), onOpen = { openItem = it }, header = true, onAdd = { adding.value = !adding.value })
     }
     openItem?.let { ItemSheet(it, onDismiss = { openItem = null; vm.refresh() }) }
 }
 
 @Composable
-fun AgendaList(vm: AgendaViewModel, modifier: Modifier = Modifier, onOpen: (AgendaItem) -> Unit, header: Boolean = false) {
+fun AgendaList(vm: AgendaViewModel, modifier: Modifier = Modifier, onOpen: (AgendaItem) -> Unit, header: Boolean = false, onAdd: (() -> Unit)? = null) {
     val days by vm.days.collectAsStateWithLifecycle()
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -172,6 +170,12 @@ fun AgendaList(vm: AgendaViewModel, modifier: Modifier = Modifier, onOpen: (Agen
                 },
                 Modifier.width(200.dp),
             )
+            if (onAdd != null && !LocalDense.current.dense) {
+                Spacer(Modifier.width(8.dp))
+                androidx.compose.material3.FilledTonalIconButton(onClick = onAdd) {
+                    androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Add, contentDescription = "New event")
+                }
+            }
         }
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             itemsIndexed(days.take(21), key = { _, d -> d.date.toString() }) { _, d ->
@@ -218,7 +222,7 @@ fun AgendaList(vm: AgendaViewModel, modifier: Modifier = Modifier, onOpen: (Agen
                         }
                         if (le == null || ev.end.isAfter(le)) lastEnd = ev.end
                     }
-                    item(key = "${day.date}-${item.key}") {
+                    item(key = "${day.date}-${item.key}", contentType = item::class) {
                         SoftCard(item, onClick = { onOpen(item) }, onToggle = (item as? AgendaItem.Reminder)?.let { r -> { vm.toggle(r) } })
                     }
                 }

@@ -47,6 +47,7 @@ import io.github.cst1.remindr.ui.common.LocalDense
 import io.github.cst1.remindr.ui.common.timeFormat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.lifecycle.repeatOnLifecycle
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -60,7 +61,15 @@ fun FocusScreen(onMinimize: () -> Unit) {
     val session by c.db.focus().activeFlow().collectAsStateWithLifecycle(null)
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var next by remember { mutableStateOf<Transition?>(null) }
-    LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (true) {
+                now = System.currentTimeMillis()
+                delay(1000)
+            }
+        }
+    }
     LaunchedEffect(session?.id) {
         val zone = ZoneId.systemDefault()
         val nowLocal = LocalDateTime.now()
