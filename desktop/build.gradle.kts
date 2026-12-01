@@ -38,6 +38,8 @@ compose.desktop {
             packageName = "remindr"
             packageVersion = "1.0.0"
             description = "remindr desktop companion"
+            macOS { iconFile.set(project.file("icons/remindr.icns")) }
+            linux { iconFile.set(project.file("icons/remindr.png")) }
         }
     }
 }

@@ -36,6 +36,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -57,6 +59,7 @@ import io.github.cst1.remindr.desktop.ui.SettingsPane
 import io.github.cst1.remindr.desktop.ui.TodayPane
 import io.github.cst1.remindr.desktop.ui.timeFormat
 import kotlinx.coroutines.delay
+import javax.imageio.ImageIO
 import kotlin.time.Duration.Companion.minutes
 
 enum class Tab(val label: String, val on: ImageVector, val off: ImageVector) {
@@ -71,9 +74,13 @@ fun main() = application {
     var tab by remember { mutableStateOf(System.getProperty("remindr.tab")?.let { t -> Tab.entries.firstOrNull { it.name.equals(t, true) } } ?: Tab.TODAY) }
     val quickAdd = remember { FocusRequester() }
     var refresh by remember { mutableIntStateOf(0) }
+    val icon = remember {
+        Thread.currentThread().contextClassLoader.getResourceAsStream("remindr.png")?.use { BitmapPainter(ImageIO.read(it).toComposeImageBitmap()) }
+    }
     Window(
         onCloseRequest = ::exitApplication,
         title = "remindr",
+        icon = icon,
         state = state,
         onPreviewKeyEvent = { e ->
             if (!(e.isMetaPressed || e.isCtrlPressed) || e.type != KeyEventType.KeyDown) return@Window false
