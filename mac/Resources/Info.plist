@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>io.github.cst1.remindr.mac</string>
+    <key>CFBundleName</key><string>remindr</string>
+    <key>CFBundleDisplayName</key><string>remindr</string>
+    <key>CFBundleExecutable</key><string>remindr</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>@VERSION@</string>
+    <key>CFBundleVersion</key><string>@VERSION@</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>NSCalendarsFullAccessUsageDescription</key><string>remindr shows and edits the events in your calendars, including the Nextcloud ones you added under Internet Accounts.</string>
+    <key>NSCalendarsUsageDescription</key><string>remindr shows and edits the events in your calendars.</string>
+    <key>NSRemindersFullAccessUsageDescription</key><string>remindr shows your task lists so you can tick tasks off and schedule them.</string>
+    <key>NSRemindersUsageDescription</key><string>remindr shows your task lists so you can tick tasks off and schedule them.</string>
+</dict>
+</plist>

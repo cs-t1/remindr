@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+version="${VERSION:-2.0.0}"
+out="${OUT:-$PWD/.build/dist}"
+swift build -c release --arch arm64
+app="$out/remindr.app"
+rm -rf "$out"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp .build/arm64-apple-macosx/release/Remindr "$app/Contents/MacOS/remindr"
+cp Resources/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
+sed "s/@VERSION@/$version/g" Resources/Info.plist > "$app/Contents/Info.plist"
+xattr -cr "$app"
+codesign --force --sign - "$app"
+stage="$out/dmg"
+mkdir -p "$stage"
+cp -R "$app" "$stage/"
+ln -s /Applications "$stage/Applications"
+hdiutil create -quiet -volname remindr -srcfolder "$stage" -ov -format UDZO "$out/remindr-$version-macos-arm64.dmg"
+rm -rf "$stage"
+echo "$out/remindr-$version-macos-arm64.dmg"

@@ -1,0 +1,183 @@
+import SwiftUI
+
+private enum Group: Int, CaseIterable {
+    case overdue, today, tomorrow, week, later, none
+
+    var title: String {
+        switch self {
+        case .overdue: "Overdue"
+        case .today: "Today"
+        case .tomorrow: "Tomorrow"
+        case .week: "Next 7 days"
+        case .later: "Later"
+        case .none: "No date"
+        }
+    }
+
+    static func of(_ t: TaskItem, _ cal: Calendar = .current) -> Group {
+        guard let due = t.due else { return .none }
+        let today = cal.startOfDay(for: Date())
+        let day = cal.startOfDay(for: due)
+        if day < today { return .overdue }
+        if day == today { return .today }
+        if cal.isDateInTomorrow(due) { return .tomorrow }
+        if day < cal.date(byAdding: .day, value: 8, to: today)! { return .week }
+        return .later
+    }
+}
+
+struct TasksView: View {
+    @Environment(Store.self) private var store
+    @State private var list: String?
+    @State private var newTitle = ""
+
+    var body: some View {
+        let shown = store.tasks.filter { list == nil || $0.listId == list }
+        let groups = Dictionary(grouping: shown) { Group.of($0) }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 6) {
+                if store.reminderAccess == .denied {
+                    Card {
+                        Text("remindr can't see your reminders").font(.headline)
+                        Text("Allow it in System Settings › Privacy & Security › Reminders. Your Nextcloud task lists show up once your Nextcloud account has Reminders turned on under Internet Accounts.").font(.callout)
+                        HStack {
+                            Button("Open Privacy Settings") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Reminders")!) }
+                            Button("Internet Accounts") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Internet-Accounts-Settings.extension")!) }
+                        }
+                    }
+                } else {
+                    HStack {
+                        TextField("New task", text: $newTitle)
+                            .textFieldStyle(.roundedBorder)
+                            .onSubmit(add)
+                        Button("Add", action: add).disabled(newTitle.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                    if shown.isEmpty {
+                        Text("All clear").font(.title3.weight(.semibold)).padding(.top, 24)
+                        Text("Nothing open in \(list == nil ? "your lists" : "this list").").foregroundStyle(.secondary)
+                    }
+                    ForEach(Group.allCases, id: \.self) { g in
+                        if let items = groups[g], !items.isEmpty {
+                            SectionHeader(title: g.title, detail: "\(items.count)")
+                            ForEach(items.sorted { ($0.due ?? .distantFuture, $0.title) < ($1.due ?? .distantFuture, $1.title) }) { t in
+                                TaskRow(task: t, overdue: g == .overdue, showList: list == nil && store.lists.count > 1)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(24)
+            .frame(maxWidth: 760, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+        .navigationTitle("Tasks")
+        .toolbar {
+            if store.lists.count > 1 {
+                ToolbarItem {
+                    Picker("List", selection: $list) {
+                        Text("All lists").tag(String?.none)
+                        ForEach(store.lists, id: \.calendarIdentifier) { l in Text(l.title).tag(String?.some(l.calendarIdentifier)) }
+                    }
+                }
+            }
+        }
+    }
+
+    private func add() {
+        let title = newTitle.trimmingCharacters(in: .whitespaces)
+        guard !title.isEmpty else { return }
+        store.addTask(title: title, listId: list, due: nil)
+        newTitle = ""
+    }
+}
+
+struct TaskRow: View {
+    @Environment(Store.self) private var store
+    let task: TaskItem
+    var overdue = false
+    var showList = false
+    @State private var done = false
+    @State private var menu = false
+    @State private var picking = false
+    @State private var picked = Date()
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button {
+                done = true
+                store.complete(task)
+            } label: {
+                Image(systemName: done ? "checkmark.circle.fill" : "circle").font(.title3).foregroundStyle(done ? Color.accentColor : .secondary)
+            }
+            .buttonStyle(.plain)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(task.title).font(.body.weight(.medium)).lineLimit(2)
+                let sub = [task.due.map(label), task.recurring ? "Repeats" : nil, showList ? task.listTitle : nil].compactMap { $0 }.joined(separator: " · ")
+                if !sub.isEmpty { Text(sub).font(.subheadline).foregroundStyle(overdue ? .red : .secondary) }
+            }
+            Spacer()
+            Circle().fill(task.color).frame(width: 8, height: 8)
+            Menu {
+                schedule
+            } label: {
+                Image(systemName: "calendar.badge.clock")
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Schedule")
+        }
+        .padding(.vertical, 8)
+        .padding(.horizontal, 12)
+        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .contextMenu { schedule }
+        .popover(isPresented: $picking) {
+            VStack {
+                DatePicker("Due", selection: $picked).datePickerStyle(.graphical).labelsHidden()
+                HStack {
+                    Button("All day") { picking = false; store.schedule(task, picked, withTime: false) }
+                    Spacer()
+                    Button("Set time") { picking = false; store.schedule(task, picked, withTime: true) }.keyboardShortcut(.defaultAction)
+                }
+            }
+            .padding(14)
+            .frame(width: 300)
+        }
+    }
+
+    @ViewBuilder private var schedule: some View {
+        let cal = Calendar.current
+        let now = Date()
+        let today = cal.startOfDay(for: now)
+        Button("Mark done") { store.complete(task) }
+        Divider()
+        Button("Today") { store.schedule(task, today, withTime: false) }
+        if cal.component(.hour, from: now) < 17 {
+            Button("This evening (18:00)") { store.schedule(task, cal.date(bySettingHour: 18, minute: 0, second: 0, of: today)!, withTime: true) }
+        } else {
+            let later = cal.date(bySetting: .minute, value: 0, of: now.addingTimeInterval(5400))!
+            Button("Later today (\(Fmt.time.string(from: later)))") { store.schedule(task, later, withTime: true) }
+        }
+        Button("Tomorrow") { store.schedule(task, cal.date(byAdding: .day, value: 1, to: today)!, withTime: false) }
+        let weekday = cal.component(.weekday, from: today)
+        if (2...5).contains(weekday) {
+            let saturday = cal.nextDate(after: today, matching: DateComponents(weekday: 7), matchingPolicy: .nextTime)!
+            Button("This weekend (\(Fmt.day.string(from: saturday)))") { store.schedule(task, saturday, withTime: false) }
+        }
+        let monday = cal.nextDate(after: today, matching: DateComponents(weekday: 2), matchingPolicy: .nextTime)!
+        Button("Next week (\(Fmt.day.string(from: monday)))") { store.schedule(task, monday, withTime: false) }
+        Button("Pick a date and time…") {
+            picked = task.due ?? cal.date(bySettingHour: 9, minute: 0, second: 0, of: today)!
+            picking = true
+        }
+        if task.due != nil {
+            Divider()
+            Button("Remove date") { store.schedule(task, nil, withTime: false) }
+        }
+    }
+
+    private func label(_ d: Date) -> String {
+        let day = Fmt.dayTitle(d)
+        return task.hasTime ? "\(day) \(Fmt.time.string(from: d))" : day
+    }
+}

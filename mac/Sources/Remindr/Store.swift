@@ -1,0 +1,552 @@
+import AppKit
+import EventKit
+import RemindrCore
+import SwiftUI
+import UserNotifications
+
+@Observable
+@MainActor
+final class Store {
+    enum Access { case unknown, granted, denied }
+
+    let ek = EKEventStore()
+    let sample: Bool
+    var prefs = Prefs.load() {
+        didSet {
+            prefs.save()
+            if oldValue.hiddenCalendars != prefs.hiddenCalendars || oldValue.leadMinutes != prefs.leadMinutes { reload() }
+            if oldValue.hermesURL != prefs.hermesURL || oldValue.hermesConversation != prefs.hermesConversation { hermes = nil }
+        }
+    }
+    var calendarAccess = Access.unknown
+    var reminderAccess = Access.unknown
+    var calendars: [EKCalendar] = []
+    var lists: [EKCalendar] = []
+    var events: [Event] = []
+    var tasks: [TaskItem] = []
+    var now = Date()
+    var toast: String?
+    var focus: FocusTimer? {
+        didSet { scheduleFocusEnd() }
+    }
+
+    var results: [PlanResult] = []
+    var thinking = false
+    var runStatus: String?
+    var control: RunControl?
+
+    private var ekEvents: [String: EKEvent] = [:]
+    private var ekReminders: [String: EKReminder] = [:]
+    private var planIds: [Int: String] = [:]
+    private var planTodos: [Int: TaskItem] = [:]
+    private var hermes: HermesClient?
+    private var observer: NSObjectProtocol?
+    private var ticker: Timer?
+
+    init(sample: Bool = false) {
+        self.sample = sample
+        if sample { loadSample() }
+    }
+
+    var visible: [Event] { events.filter { !prefs.hiddenCalendars.contains($0.calendarId) } }
+    var writableCalendars: [EKCalendar] { calendars.filter(\.allowsContentModifications) }
+    var hermesKey: String {
+        get { Keychain.get("hermes") ?? "" }
+        set {
+            Keychain.set("hermes", newValue)
+            hermes = nil
+        }
+    }
+
+    func start() async {
+        guard !sample else { return }
+        ticker = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.now = Date() }
+        }
+        observer = NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: ek, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.reload() }
+        }
+        await requestAccess()
+        if Bundle.main.bundleIdentifier != nil {
+            _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+        }
+        reload()
+    }
+
+    func requestAccess() async {
+        let ev = EKEventStore.authorizationStatus(for: .event)
+        if ev == .notDetermined {
+            calendarAccess = ((try? await ek.requestFullAccessToEvents()) ?? false) ? .granted : .denied
+        } else {
+            calendarAccess = ev == .fullAccess ? .granted : .denied
+        }
+        let rem = EKEventStore.authorizationStatus(for: .reminder)
+        if rem == .notDetermined {
+            reminderAccess = ((try? await ek.requestFullAccessToReminders()) ?? false) ? .granted : .denied
+        } else {
+            reminderAccess = rem == .fullAccess ? .granted : .denied
+        }
+    }
+
+    func reload() {
+        guard !sample else { return }
+        now = Date()
+        let cal = Calendar.current
+        if calendarAccess == .granted {
+            calendars = ek.calendars(for: .event).sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+            let from = cal.date(byAdding: .day, value: -7, to: cal.startOfDay(for: now))!
+            let to = cal.date(byAdding: .day, value: 62, to: cal.startOfDay(for: now))!
+            let found = ek.events(matching: ek.predicateForEvents(withStart: from, end: to, calendars: nil))
+            var map: [String: EKEvent] = [:]
+            events = found.map { e in
+                let item = Self.event(e)
+                map[item.id] = e
+                return item
+            }.sorted { $0.start < $1.start }
+            ekEvents = map
+        }
+        if reminderAccess == .granted {
+            lists = ek.calendars(for: .reminder).sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+            let predicate = ek.predicateForIncompleteReminders(withDueDateStarting: nil, ending: nil, calendars: nil)
+            ek.fetchReminders(matching: predicate) { [weak self] found in
+                let pairs = (found ?? []).map { (Self.task($0), $0) }
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.tasks = pairs.map(\.0)
+                    self.ekReminders = Dictionary(pairs.map { ($0.0.id, $0.1) }, uniquingKeysWith: { a, _ in a })
+                }
+            }
+        }
+        scheduleHeadsUps()
+    }
+
+    private static func event(_ e: EKEvent) -> Event {
+        let me = e.attendees?.first(where: \.isCurrentUser)
+        let organizedByMe = e.organizer?.isCurrentUser ?? true
+        let reply: Event.Reply? = {
+            guard let me, !organizedByMe else { return nil }
+            switch me.participantStatus {
+            case .accepted: return .accepted
+            case .tentative: return .tentative
+            case .declined: return .declined
+            default: return .pending
+            }
+        }()
+        let notes = e.notes
+        return Event(
+            id: "\(e.eventIdentifier ?? e.calendarItemIdentifier)@\(Int(e.startDate.timeIntervalSince1970))",
+            ekId: e.eventIdentifier ?? e.calendarItemIdentifier,
+            title: (e.title ?? "").isEmpty ? "(No title)" : e.title!,
+            start: e.startDate,
+            end: e.endDate,
+            allDay: e.isAllDay,
+            location: (e.location ?? "").isEmpty ? nil : e.location,
+            notes: notes.map { EnergyMarker.write($0, nil) }.flatMap { $0.isEmpty ? nil : $0 },
+            color: Color(cg: e.calendar?.cgColor),
+            calendarId: e.calendar?.calendarIdentifier ?? "",
+            calendarTitle: e.calendar?.title ?? "",
+            writable: e.calendar?.allowsContentModifications ?? false,
+            recurring: e.hasRecurrenceRules,
+            energy: EnergyMarker.read(notes),
+            meet: MeetLink.find(e.location, notes, e.url?.absoluteString, e.title),
+            reply: reply
+        )
+    }
+
+    private static func task(_ r: EKReminder) -> TaskItem {
+        let comps = r.dueDateComponents
+        let due = comps.flatMap { Calendar.current.date(from: $0) }
+        return TaskItem(
+            id: r.calendarItemIdentifier,
+            title: (r.title ?? "").isEmpty ? "(No title)" : r.title!,
+            notes: (r.notes ?? "").isEmpty ? nil : r.notes,
+            due: due,
+            hasTime: comps?.hour != nil,
+            listId: r.calendar?.calendarIdentifier ?? "",
+            listTitle: r.calendar?.title ?? "",
+            color: Color(cg: r.calendar?.cgColor),
+            priority: r.priority,
+            recurring: r.hasRecurrenceRules
+        )
+    }
+
+    // MARK: Quick add
+
+    func parse(_ text: String) -> ParsedEntry? {
+        let t = text.trimmingCharacters(in: .whitespaces)
+        return t.isEmpty ? nil : QuickParser(dayFirst: prefs.dayFirst).parse(t, now: Date())
+    }
+
+    func calendarFor(tags: [String]) -> EKCalendar? {
+        let writable = writableCalendars
+        for tag in tags {
+            if let c = writable.first(where: { $0.title.caseInsensitiveCompare(tag) == .orderedSame }) ?? writable.first(where: { $0.title.localizedCaseInsensitiveContains(tag) }) {
+                return c
+            }
+        }
+        if let id = prefs.defaultCalendar, let c = writable.first(where: { $0.calendarIdentifier == id }) { return c }
+        return ek.defaultCalendarForNewEvents.flatMap { $0.allowsContentModifications ? $0 : nil } ?? writable.first
+    }
+
+    func defaultList() -> EKCalendar? {
+        if let id = prefs.defaultList, let c = lists.first(where: { $0.calendarIdentifier == id }) { return c }
+        return ek.defaultCalendarForNewReminders() ?? lists.first(where: \.allowsContentModifications)
+    }
+
+    @discardableResult
+    func add(_ text: String) -> Bool {
+        guard let p = parse(text) else { return false }
+        if sample {
+            toast = "Added \(p.title)"
+            return true
+        }
+        do {
+            switch p.kind {
+            case .event:
+                guard let start = p.start, let cal = calendarFor(tags: p.tags) else { return addTask(p) }
+                let e = EKEvent(eventStore: ek)
+                e.title = p.title
+                e.startDate = start
+                e.endDate = p.end ?? start.addingTimeInterval(3600)
+                e.isAllDay = p.allDay
+                e.location = p.location
+                let notes = EnergyMarker.write(nil, p.energy)
+                e.notes = notes.isEmpty ? nil : notes
+                e.calendar = cal
+                if let rule = Self.rule(p.repeatRule) { e.addRecurrenceRule(rule) }
+                try ek.save(e, span: .thisEvent)
+                toast = "Added \(p.title) to \(cal.title)"
+            case .reminder, .note:
+                return addTask(p)
+            }
+            reload()
+            return true
+        } catch {
+            toast = "Couldn't add it: \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    private func addTask(_ p: ParsedEntry) -> Bool {
+        guard reminderAccess == .granted, let list = defaultList() else {
+            toast = "Allow remindr to use Reminders to add to-dos"
+            return false
+        }
+        let r = EKReminder(eventStore: ek)
+        r.title = p.title
+        r.calendar = list
+        if let start = p.start {
+            r.dueDateComponents = Self.components(start, withTime: !p.allDay)
+            if !p.allDay { r.addAlarm(EKAlarm(absoluteDate: start)) }
+        }
+        do {
+            try ek.save(r, commit: true)
+            toast = "Added \(p.title) to \(list.title)"
+            reload()
+            return true
+        } catch {
+            toast = "Couldn't add it: \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    private static func rule(_ r: Repeat) -> EKRecurrenceRule? {
+        switch r {
+        case .none: return nil
+        case .daily: return EKRecurrenceRule(recurrenceWith: .daily, interval: 1, end: nil)
+        case .weekdays:
+            let days = [EKWeekday.monday, .tuesday, .wednesday, .thursday, .friday].map { EKRecurrenceDayOfWeek($0) }
+            return EKRecurrenceRule(recurrenceWith: .weekly, interval: 1, daysOfTheWeek: days, daysOfTheMonth: nil, monthsOfTheYear: nil, weeksOfTheYear: nil, daysOfTheYear: nil, setPositions: nil, end: nil)
+        case .weekly: return EKRecurrenceRule(recurrenceWith: .weekly, interval: 1, end: nil)
+        case .monthly: return EKRecurrenceRule(recurrenceWith: .monthly, interval: 1, end: nil)
+        case .yearly: return EKRecurrenceRule(recurrenceWith: .yearly, interval: 1, end: nil)
+        }
+    }
+
+    private static func components(_ d: Date, withTime: Bool) -> DateComponents {
+        var c = Calendar.current.dateComponents(withTime ? [.year, .month, .day, .hour, .minute] : [.year, .month, .day], from: d)
+        c.calendar = Calendar.current
+        c.timeZone = withTime ? TimeZone.current : nil
+        return c
+    }
+
+    // MARK: Events
+
+    func delete(_ e: Event, future: Bool = false) {
+        guard let ekEvent = ekEvents[e.id] else { return }
+        do {
+            try ek.remove(ekEvent, span: future ? .futureEvents : .thisEvent)
+            toast = "Deleted \(e.title)"
+            reload()
+        } catch {
+            toast = "Couldn't delete it: \(error.localizedDescription)"
+        }
+    }
+
+    func openInCalendar(_ e: Event) {
+        let id = e.ekId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? e.ekId
+        if let url = URL(string: "ical://ekevent/\(id)?method=show&options=more"), NSWorkspace.shared.open(url) { return }
+        NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Calendar.app"))
+    }
+
+    // MARK: Tasks
+
+    func complete(_ t: TaskItem) {
+        guard let r = ekReminders[t.id] else {
+            if sample { tasks.removeAll { $0.id == t.id } }
+            return
+        }
+        r.isCompleted = true
+        do {
+            try ek.save(r, commit: true)
+            toast = "Done: \(t.title)"
+            reload()
+        } catch {
+            toast = "Couldn't update it: \(error.localizedDescription)"
+        }
+    }
+
+    func schedule(_ t: TaskItem, _ due: Date?, withTime: Bool) {
+        guard let r = ekReminders[t.id] else { return }
+        r.dueDateComponents = due.map { Self.components($0, withTime: withTime) }
+        r.alarms?.forEach(r.removeAlarm)
+        if let due, withTime { r.addAlarm(EKAlarm(absoluteDate: due)) }
+        do {
+            try ek.save(r, commit: true)
+            toast = due.map { "Scheduled for \(Fmt.dayTitle($0).lowercased())\(withTime ? " \(Fmt.time.string(from: $0))" : "")" } ?? "Date removed"
+            reload()
+        } catch {
+            toast = "Couldn't reschedule it: \(error.localizedDescription)"
+        }
+    }
+
+    func addTask(title: String, listId: String?, due: Date?) {
+        guard let list = lists.first(where: { $0.calendarIdentifier == listId }) ?? defaultList() else { return }
+        let r = EKReminder(eventStore: ek)
+        r.title = title
+        r.calendar = list
+        r.dueDateComponents = due.map { Self.components($0, withTime: false) }
+        do {
+            try ek.save(r, commit: true)
+            reload()
+        } catch {
+            toast = "Couldn't add it: \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: Heads-up and focus
+
+    private var notificationsAvailable: Bool { Bundle.main.bundleIdentifier != nil && !sample }
+
+    private func scheduleHeadsUps() {
+        guard notificationsAvailable else { return }
+        let center = UNUserNotificationCenter.current()
+        let lead = TimeInterval(prefs.leadMinutes * 60)
+        let ids = (0..<40).map { "headsup-\($0)" }
+        center.removePendingNotificationRequests(withIdentifiers: ids)
+        guard lead > 0 else { return }
+        let horizon = Date().addingTimeInterval(36 * 3600)
+        let upcoming = visible.filter { !$0.allDay && !$0.declined && $0.start.addingTimeInterval(-lead) > Date() && $0.start < horizon }.prefix(ids.count)
+        for (i, e) in upcoming.enumerated() {
+            let at = e.start.addingTimeInterval(-lead)
+            let before = visible.first { !$0.allDay && !$0.declined && $0.id != e.id && $0.start <= at && $0.end > at }
+            let content = UNMutableNotificationContent()
+            content.title = before.map { "Wrap up \($0.title) → \(e.title)" } ?? "\(e.title) in \(prefs.leadMinutes) min"
+            content.body = [Fmt.time.string(from: e.start), e.location].compactMap { $0 }.joined(separator: " · ")
+            content.sound = .default
+            if let meet = e.meet {
+                content.categoryIdentifier = "meet"
+                content.userInfo = ["meet": meet.absoluteString]
+            }
+            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, at.timeIntervalSinceNow), repeats: false)
+            center.add(UNNotificationRequest(identifier: ids[i], content: content, trigger: trigger))
+        }
+    }
+
+    private func scheduleFocusEnd() {
+        guard notificationsAvailable else { return }
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: ["focus"])
+        guard let f = focus, f.end > Date() else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "Time's up: \(f.title)"
+        content.body = "Wrap up, or give it 10 more minutes"
+        content.sound = .default
+        center.add(UNNotificationRequest(identifier: "focus", content: content, trigger: UNTimeIntervalNotificationTrigger(timeInterval: f.end.timeIntervalSinceNow, repeats: false)))
+    }
+
+    func startFocus(minutes: Int) {
+        let start = Date()
+        focus = FocusTimer(title: Blocks.current(visible, at: start)?.title ?? "Focus", start: start, end: start.addingTimeInterval(TimeInterval(minutes * 60)))
+    }
+
+    // MARK: Hermes
+
+    var hermesReady: Bool { HermesClient.normalize(prefs.hermesURL) != nil && !hermesKey.isEmpty }
+
+    private func client() -> HermesClient? {
+        if let hermes { return hermes }
+        guard let url = HermesClient.normalize(prefs.hermesURL), !hermesKey.isEmpty else { return nil }
+        hermes = HermesClient(baseURL: url, key: hermesKey, conversation: prefs.hermesConversation)
+        return hermes
+    }
+
+    func testHermes() async -> String {
+        guard let c = client() else { return "Fill in the URL and the key" }
+        do {
+            let n = try await c.models()
+            return "Connected · \(n) model\(n == 1 ? "" : "s")"
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    func run(_ request: PlanRequest) {
+        guard !thinking else { return }
+        guard let c = client() else {
+            toast = "Connect Hermes in Settings first"
+            return
+        }
+        thinking = true
+        runStatus = request.title
+        let ctx = planContext(days: request.contextDays)
+        Task {
+            var result = PlanResult(title: request.title, text: "")
+            do {
+                let reply = try await c.send(request.prompt, context: ctx, onControl: { ctl in
+                    Task { @MainActor in self.control = ctl }
+                }, onStatus: { s in
+                    Task { @MainActor in self.runStatus = s }
+                })
+                result.text = reply.text
+                result.proposals = reply.proposals
+            } catch {
+                result.text = "Couldn't reach Hermes: \(error.localizedDescription)"
+                result.failed = true
+            }
+            results.insert(result, at: 0)
+            if results.count > 6 { results.removeLast() }
+            thinking = false
+            runStatus = nil
+            control = nil
+        }
+    }
+
+    func applyAll(_ result: PlanResult) {
+        for p in result.proposals where !result.applied.contains(p.id) {
+            guard let current = results.first(where: { $0.id == result.id }) else { return }
+            apply(p, in: current)
+        }
+    }
+
+    func answer(_ choice: String) {
+        guard let ctl = control, let c = client() else { return }
+        control = nil
+        Task {
+            do {
+                if ctl.isClarify { try await c.clarify(ctl, answer: choice) } else { try await c.approve(ctl, choice: choice) }
+            } catch {
+                toast = "Couldn't answer: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func planContext(days: Int) -> PlanContext {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        let horizon = cal.date(byAdding: .day, value: max(2, days), to: today)!
+        let evs = visible.filter { !$0.allDay && !$0.declined && $0.end > today && $0.start < horizon }
+        planIds = Dictionary(uniqueKeysWithValues: evs.enumerated().map { ($0.offset + 1, $0.element.id) })
+        let todos = Array(tasks.filter { $0.due.map { $0 < horizon } ?? true }.prefix(40))
+        planTodos = Dictionary(uniqueKeysWithValues: todos.enumerated().map { (1000 + $0.offset, $0.element) })
+        return PlanContext(
+            now: Date(),
+            events: evs.enumerated().map { i, e in
+                PlanEvent(id: i + 1, title: e.title, start: e.start, end: e.end, location: e.location, energy: e.energy, movable: e.writable && !e.recurring)
+            },
+            todos: todos.enumerated().map { i, t in PlanTodo(id: 1000 + i, title: t.title, due: t.due) },
+            calendars: writableCalendars.map(\.title),
+            warnings: DayChecks.overload(day: today, blocks: evs.map { Block(title: $0.title, start: $0.start, end: $0.end, energy: $0.energy) })
+        )
+    }
+
+    func apply(_ p: Proposal, in result: PlanResult) {
+        do {
+            switch p.kind {
+            case .scheduleTodo:
+                guard let t = p.refId.flatMap({ planTodos[$0] }), let start = p.start else {
+                    toast = "That to-do isn't open any more"
+                    return
+                }
+                schedule(t, start, withTime: true)
+            case .moveEvent:
+                guard let id = p.refId.flatMap({ planIds[$0] }), let e = ekEvents[id], let start = p.start else {
+                    toast = "That event isn't in view any more"
+                    return
+                }
+                let length = e.endDate.timeIntervalSince(e.startDate)
+                e.startDate = start
+                e.endDate = p.end ?? start.addingTimeInterval(length)
+                try ek.save(e, span: .thisEvent)
+                toast = "Moved \(e.title ?? "event")"
+            default:
+                guard let start = p.start else { return }
+                let isWake = p.kind == .wake
+                let cal = (isWake ? writableCalendars.first { $0.title.caseInsensitiveCompare("Alarms") == .orderedSame } : nil)
+                    ?? p.calendar.flatMap { name in writableCalendars.first { $0.title.caseInsensitiveCompare(name) == .orderedSame } }
+                    ?? calendarFor(tags: [])
+                guard let cal else {
+                    toast = "No calendar you can write to"
+                    return
+                }
+                let e = EKEvent(eventStore: ek)
+                e.title = isWake ? "⏰ Wake up" : (p.kind == .bedtime && p.title.isEmpty ? "Bedtime" : p.title)
+                e.startDate = start
+                e.endDate = p.end ?? start.addingTimeInterval(isWake ? 300 : 1800)
+                e.calendar = cal
+                try ek.save(e, span: .thisEvent)
+                toast = "Added \(e.title ?? "") to \(cal.title)"
+            }
+            if let i = results.firstIndex(where: { $0.id == result.id }) { results[i].applied.insert(p.id) }
+            reload()
+        } catch {
+            toast = "Couldn't apply it: \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: Sample data
+
+    private func loadSample() {
+        calendarAccess = .granted
+        reminderAccess = .granted
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date { cal.date(byAdding: .minute, value: day * 1440 + h * 60 + m, to: today)! }
+        let hour = cal.component(.hour, from: Date())
+        func ev(_ id: Int, _ title: String, _ s: Date, _ e: Date, _ color: Color, _ cal: String, loc: String? = nil, meet: Bool = false, energy: Energy? = nil, reply: Event.Reply? = nil, allDay: Bool = false) -> Event {
+            Event(id: "s\(id)", ekId: "s\(id)", title: title, start: s, end: e, allDay: allDay, location: loc, notes: nil, color: color, calendarId: cal, calendarTitle: cal,
+                  writable: true, recurring: false, energy: energy, meet: meet ? URL(string: "https://meet.google.com/abc-defg-hij") : nil, reply: reply)
+        }
+        events = [
+            ev(1, "Deep work", at(0, hour - 1), at(0, hour, 40), .purple, "Personal", energy: .high),
+            ev(2, "Design sync", at(0, hour, 45), at(0, hour + 1, 15), .blue, "Work", meet: true, reply: .pending),
+            ev(3, "Lunch with Sam", at(0, hour + 2), at(0, hour + 3), .purple, "Personal", loc: "Café Flore", energy: .low),
+            ev(4, "Dentist", at(0, hour + 4), at(0, hour + 4, 45), .orange, "Health", loc: "20 rue de Rivoli"),
+            ev(5, "Mom's birthday", at(1, 0), at(2, 0), .purple, "Personal", allDay: true),
+            ev(6, "Team review", at(1, 10), at(1, 11), .blue, "Work", loc: "Office", meet: true),
+            ev(7, "Climbing", at(1, 18, 30), at(1, 20), .orange, "Health", loc: "Climbing District", energy: .high),
+            ev(8, "1:1 with Maya", at(2, 9, 30), at(2, 10), .blue, "Work", reply: .declined),
+        ]
+        tasks = [
+            TaskItem(id: "t1", title: "Send the invoice", notes: nil, due: at(-1, 0), hasTime: false, listId: "l1", listTitle: "Work", color: .blue, priority: 1, recurring: false),
+            TaskItem(id: "t2", title: "Call the bank", notes: nil, due: at(0, hour + 5), hasTime: true, listId: "l2", listTitle: "Personal", color: .purple, priority: 0, recurring: false),
+            TaskItem(id: "t3", title: "Water the plants", notes: nil, due: at(1, 0), hasTime: false, listId: "l2", listTitle: "Personal", color: .purple, priority: 0, recurring: true),
+            TaskItem(id: "t4", title: "Book train to Lyon", notes: nil, due: nil, hasTime: false, listId: "l2", listTitle: "Personal", color: .purple, priority: 0, recurring: false),
+        ]
+        results = [
+            PlanResult(title: "Admin block · today", text: "There's a quiet stretch after the dentist — 40 minutes fits before your energy drops.", proposals: [
+                Proposal(kind: .addBlock, refId: nil, title: "Admin block", start: at(0, hour + 5), end: at(0, hour + 5, 40), reason: "Low-energy slot, no clash", blockType: "focus", calendar: "Work"),
+            ]),
+        ]
+    }
+}
