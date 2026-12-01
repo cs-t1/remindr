@@ -280,7 +280,7 @@ fun EventDialog(e: DEvent, store: Store, onDismiss: () -> Unit) {
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
         dismissButton = {
-            if (e.calendar.writable && !e.recurring) {
+            if (e.calendar.writable) {
                 TextButton(onClick = {
                     if (confirm) {
                         store.delete(e)
@@ -288,7 +288,15 @@ fun EventDialog(e: DEvent, store: Store, onDismiss: () -> Unit) {
                     } else {
                         confirm = true
                     }
-                }) { Text(if (confirm) "Really delete?" else "Delete", color = MaterialTheme.colorScheme.error) }
+                }) {
+                    val label = when {
+                        confirm && e.recurring -> "Really delete this one?"
+                        confirm -> "Really delete?"
+                        e.recurring -> "Delete this one"
+                        else -> "Delete"
+                    }
+                    Text(label, color = MaterialTheme.colorScheme.error)
+                }
             }
         },
     )

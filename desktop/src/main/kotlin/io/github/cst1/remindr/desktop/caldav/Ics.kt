@@ -17,6 +17,7 @@ data class IcsEvent(
     val location: String?,
     val description: String?,
     val recurring: Boolean,
+    val originalStart: LocalDateTime? = null,
 )
 
 object Ics {
@@ -154,6 +155,7 @@ object Ics {
             location = first("LOCATION")?.value?.let(::unescape)?.ifBlank { null },
             description = first("DESCRIPTION")?.value?.let(::unescape)?.ifBlank { null },
             recurring = props.any { it.name == "RRULE" || it.name == "RECURRENCE-ID" || it.name == "RDATE" },
+            originalStart = first("RECURRENCE-ID")?.let { time(it, zone)?.first },
         )
     }
 
@@ -215,6 +217,84 @@ object Ics {
             }
         }
         return out.joinToString("") { fold(it) + "\r\n" }
+    }
+
+    private data class Block(val from: Int, val to: Int, val props: List<Pair<Int, Prop>>) {
+        fun first(name: String) = props.firstOrNull { it.second.name == name }
+    }
+
+    private fun blocks(lines: List<String>): List<Block> {
+        val out = mutableListOf<Block>()
+        var start = -1
+        var depth = 0
+        var props = mutableListOf<Pair<Int, Prop>>()
+        lines.forEachIndexed { i, line ->
+            val p = prop(line) ?: return@forEachIndexed
+            when {
+                start < 0 && p.name == "BEGIN" && p.value.equals("VEVENT", true) -> { start = i; props = mutableListOf() }
+                start >= 0 && p.name == "BEGIN" -> depth++
+                start >= 0 && p.name == "END" && depth > 0 -> depth--
+                start >= 0 && p.name == "END" && p.value.equals("VEVENT", true) -> { out += Block(start, i, props); start = -1 }
+                start >= 0 && depth == 0 -> props += i to p
+            }
+        }
+        return out
+    }
+
+    private fun sameAs(master: Prop, original: LocalDateTime, zone: ZoneId): String {
+        val params = master.params
+        return when {
+            params["VALUE"] == "DATE" || master.value.trim().length == 8 -> ";VALUE=DATE:" + date.format(original.toLocalDate())
+            params["TZID"] != null -> {
+                val tz = runCatching { ZoneId.of(params.getValue("TZID")) }.getOrDefault(zone)
+                ";TZID=${params.getValue("TZID")}:" + local.format(original.atZone(zone).withZoneSameInstant(tz).toLocalDateTime())
+            }
+            master.value.trim().endsWith("Z") -> ":" + stamp(original.atZone(zone).toInstant())
+            else -> ":" + local.format(original)
+        }
+    }
+
+    private fun overrideFor(blocks: List<Block>, original: LocalDateTime, zone: ZoneId) =
+        blocks.firstOrNull { b -> b.first("RECURRENCE-ID")?.second?.let { time(it, zone)?.first } == original }
+
+    fun moveOccurrence(raw: String, original: LocalDateTime, start: LocalDateTime, end: LocalDateTime, zone: ZoneId, now: Instant = Instant.now()): String {
+        val lines = unfold(raw).toMutableList()
+        val all = blocks(lines)
+        val master = all.firstOrNull { it.first("RECURRENCE-ID") == null } ?: throw IllegalStateException("No repeating event in this calendar object")
+        val existing = overrideFor(all, original, zone)
+        val times = listOf("DTSTART:${stamp(start.atZone(zone).toInstant())}", "DTEND:${stamp(end.atZone(zone).toInstant())}")
+        if (existing != null) {
+            val drop = existing.props.filter { it.second.name in setOf("DTSTART", "DTEND", "DURATION", "DTSTAMP") }.map { it.first }.toSet()
+            val body = (existing.from + 1 until existing.to).filter { it !in drop }.map { lines[it] }
+            val replaced = listOf(lines[existing.from]) + times + "DTSTAMP:${stamp(now)}" + body + lines[existing.to]
+            lines.subList(existing.from, existing.to + 1).clear()
+            lines.addAll(existing.from, replaced)
+        } else {
+            val skip = setOf("DTSTART", "DTEND", "DURATION", "RRULE", "RDATE", "EXDATE", "EXRULE", "DTSTAMP", "RECURRENCE-ID", "SEQUENCE")
+            val dropped = master.props.filter { it.second.name in skip }.map { it.first }.toSet()
+            val dtstart = master.first("DTSTART")?.second ?: throw IllegalStateException("The repeating event has no start")
+            val body = (master.from + 1 until master.to).filter { it !in dropped }.map { lines[it] }
+            val block = listOf("BEGIN:VEVENT", "RECURRENCE-ID" + sameAs(dtstart, original, zone)) + times + "DTSTAMP:${stamp(now)}" + body + "END:VEVENT"
+            lines.addAll(master.to + 1, block)
+        }
+        return lines.joinToString("") { fold(it) + "\r\n" }
+    }
+
+    fun cancelOccurrence(raw: String, original: LocalDateTime, zone: ZoneId): String {
+        val lines = unfold(raw).toMutableList()
+        val all = blocks(lines)
+        val master = all.firstOrNull { it.first("RECURRENCE-ID") == null } ?: throw IllegalStateException("No repeating event in this calendar object")
+        val (at, dtstart) = master.first("DTSTART") ?: throw IllegalStateException("The repeating event has no start")
+        val exdate = "EXDATE" + sameAs(dtstart, original, zone)
+        val o = overrideFor(all, original, zone)
+        if (o != null && o.from > at) {
+            lines.subList(o.from, o.to + 1).clear()
+            lines.add(at + 1, exdate)
+        } else {
+            lines.add(at + 1, exdate)
+            o?.let { lines.subList(it.from, it.to + 1).clear() }
+        }
+        return lines.joinToString("") { fold(it) + "\r\n" }
     }
 
     fun fold(line: String): String {

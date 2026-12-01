@@ -74,6 +74,47 @@ class IcsTest {
         assertEquals("uid-1", m.uid)
     }
 
+    private val series = listOf(
+        "BEGIN:VCALENDAR",
+        "BEGIN:VEVENT",
+        "UID:s",
+        "DTSTART;TZID=Europe/Paris:20261201T093000",
+        "DTEND;TZID=Europe/Paris:20261201T094500",
+        "RRULE:FREQ=DAILY;COUNT=10",
+        "SUMMARY:Standup",
+        "BEGIN:VALARM",
+        "TRIGGER:-PT5M",
+        "END:VALARM",
+        "END:VEVENT",
+        "END:VCALENDAR",
+    ).joinToString("\r\n")
+
+    @Test
+    fun movesOneOccurrenceWithAnOverride() {
+        val original = LocalDateTime.of(2026, 12, 3, 9, 30)
+        val moved = Ics.moveOccurrence(series, original, LocalDateTime.of(2026, 12, 3, 11, 0), LocalDateTime.of(2026, 12, 3, 11, 15), paris)
+        assertTrue("RECURRENCE-ID;TZID=Europe/Paris:20261203T093000" in moved)
+        val (master, override) = Ics.events(moved, paris)
+        assertEquals(LocalDateTime.of(2026, 12, 1, 9, 30), master.start)
+        assertEquals(original, override.originalStart)
+        assertEquals(LocalDateTime.of(2026, 12, 3, 11, 0), override.start)
+        assertEquals("Standup", override.summary)
+        assertFalse("RRULE" in moved.substringAfter("RECURRENCE-ID"))
+        assertTrue("TRIGGER:-PT5M" in moved.substringAfter("RECURRENCE-ID"))
+        val again = Ics.moveOccurrence(moved, original, LocalDateTime.of(2026, 12, 3, 14, 0), LocalDateTime.of(2026, 12, 3, 14, 15), paris)
+        assertEquals(2, Ics.events(again, paris).size)
+        assertEquals(LocalDateTime.of(2026, 12, 3, 14, 0), Ics.events(again, paris)[1].start)
+    }
+
+    @Test
+    fun cancelsOneOccurrenceAndDropsItsOverride() {
+        val original = LocalDateTime.of(2026, 12, 3, 9, 30)
+        val moved = Ics.moveOccurrence(series, original, LocalDateTime.of(2026, 12, 3, 11, 0), LocalDateTime.of(2026, 12, 3, 11, 15), paris)
+        val cancelled = Ics.cancelOccurrence(moved, original, paris)
+        assertTrue("EXDATE;TZID=Europe/Paris:20261203T093000" in cancelled)
+        assertEquals(1, Ics.events(cancelled, paris).size)
+    }
+
     @Test
     fun foldsLongLinesAtOctetBoundaries() {
         val line = "SUMMARY:" + "é".repeat(60)

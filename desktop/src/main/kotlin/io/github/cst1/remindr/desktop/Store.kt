@@ -53,6 +53,7 @@ data class DEvent(
     val href: String,
     val etag: String?,
     val recurring: Boolean,
+    val originalStart: LocalDateTime? = null,
 ) {
     fun on(day: LocalDate): Boolean {
         val from = day.atStartOfDay()
@@ -221,12 +222,15 @@ class Store(private val scope: CoroutineScope) {
 
     fun delete(e: DEvent) {
         val d = dav() ?: return
-        if (e.recurring) {
-            toast = "Delete repeating events from your calendar app"
-            return
-        }
         scope.launch {
-            runCatching { d.delete(e.href, e.etag) }
+            runCatching {
+                if (e.recurring) {
+                    val (raw, etag) = d.fetch(e.href)
+                    d.update(e.href, Ics.cancelOccurrence(raw, e.originalStart ?: e.start, zone), etag ?: e.etag)
+                } else {
+                    d.delete(e.href, e.etag)
+                }
+            }
                 .onSuccess {
                     toast = "Deleted ${e.title}"
                     refresh()
@@ -282,7 +286,7 @@ class Store(private val scope: CoroutineScope) {
         val blocks = evs.map { Block(it.title, it.start, it.end, it.energy) }
         return PlanContext(
             now = now,
-            events = ids.map { (id, e) -> PlanEvent(id, e.title, e.start, e.end, e.location, e.energy, movable = !e.recurring && e.calendar.writable) },
+            events = ids.map { (id, e) -> PlanEvent(id, e.title, e.start, e.end, e.location, e.energy, movable = e.calendar.writable) },
             todos = emptyList(),
             currentEnergy = EnergyCurve.DEFAULT.levelAt(now.hour),
             curve = EnergyCurve.DEFAULT,
@@ -307,11 +311,11 @@ class Store(private val scope: CoroutineScope) {
                 when (p.kind) {
                     ProposalKind.MOVE_EVENT -> {
                         val e = p.refId?.let { planIds[it] } ?: throw CalDavException("That event isn't in view any more")
-                        if (e.recurring) throw CalDavException("Moving one occurrence of a repeating event isn't supported yet")
                         val start = p.start ?: throw CalDavException("Hermes gave no new time")
                         val end = p.end ?: start.plus(Duration.between(e.start, e.end))
                         val (raw, etag) = d.fetch(e.href)
-                        d.update(e.href, Ics.retime(raw, start, end, zone), etag ?: e.etag)
+                        val body = if (e.recurring) Ics.moveOccurrence(raw, e.originalStart ?: e.start, start, end, zone) else Ics.retime(raw, start, end, zone)
+                        d.update(e.href, body, etag ?: e.etag)
                         "Moved ${e.title}"
                     }
                     else -> {
@@ -352,6 +356,7 @@ class Store(private val scope: CoroutineScope) {
         href = href,
         etag = etag,
         recurring = ics.recurring,
+        originalStart = ics.originalStart ?: ics.start.takeIf { ics.recurring },
     )
 
     companion object {
