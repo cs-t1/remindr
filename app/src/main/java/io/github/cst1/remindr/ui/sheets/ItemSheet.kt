@@ -278,7 +278,7 @@ private fun EventDetail(item: AgendaItem.Event, onDone: () -> Unit) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     e.description?.let { d ->
-        val clean = io.github.cst1.remindr.data.calendar.EnergyMarker.write(d, null)
+        val clean = io.github.cst1.remindr.domain.EnergyMarker.write(d, null)
         if (clean.isNotBlank()) Text(clean, style = MaterialTheme.typography.bodyMedium)
     }
     Text("Energy", style = MaterialTheme.typography.labelLarge)
