@@ -46,10 +46,10 @@ Each message to Hermes starts with a `[remindr context]` block (events with ids 
 `desktop/` is a Compose Multiplatform app for macOS and Linux with three panes:
 
 - **Today** — what's on now or next with the time left, heads-ups, today's events with the free time between them, tomorrow and the rest of the week, and the same quick add as the phone (`#work` sends an event to the calendar named Work).
-- **Agenda** — a 30-day list or a week grid in calendar colours; ⌘/Ctrl-scroll zooms the grid. Click an event for its details, or to delete it.
+- **Agenda** — a 30-day list or a week grid in calendar colours; ⌘/Ctrl-scroll zooms the grid. Click an event for its details, or to delete it (just that day, for a repeating one).
 - **Plan** — the Hermes chat, in the same conversation as the phone, with apply-able proposal cards and approval prompts.
 
-It reads and writes your calendars over CalDAV (Nextcloud or any CalDAV server), so it sees the same events DAVx⁵ syncs to the phone. Reminders and notes stay on the phone.
+It reads and writes your calendars over CalDAV (Nextcloud or any CalDAV server), so it sees the same events DAVx⁵ syncs to the phone. It lives in the menu bar too: closing the window keeps it there, showing what's next, with a heads-up a few minutes before each event ("Wrap up Deep work → Lunch"). Reminders and notes stay on the phone.
 
 ```bash
 ./gradlew :desktop:run

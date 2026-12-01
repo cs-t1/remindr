@@ -36,7 +36,7 @@ compose.desktop {
             targetFormats(TargetFormat.Dmg, TargetFormat.Deb)
             modules("java.compiler", "java.instrument", "java.net.http", "java.sql", "jdk.unsupported", "jdk.crypto.ec")
             packageName = "remindr"
-            packageVersion = "1.0.2"
+            packageVersion = "1.0.3"
             description = "remindr desktop companion"
             macOS { iconFile.set(project.file("icons/remindr.icns")) }
             linux { iconFile.set(project.file("icons/remindr.png")) }

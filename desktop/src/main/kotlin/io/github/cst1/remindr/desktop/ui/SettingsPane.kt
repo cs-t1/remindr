@@ -136,6 +136,20 @@ fun SettingsPane(store: Store) {
                 }
             }
             Tile {
+                Text("Heads-up before events", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                Text(
+                    "A notification before each event, from the remindr item in the menu bar. Closing the window keeps it running there.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                val leads = listOf(0, 5, 10, 15)
+                ChoiceRow(
+                    leads.map { if (it == 0) "Off" else "$it min" },
+                    leads.indexOf(store.config.leadMinutes).coerceAtLeast(0),
+                    { store.save(store.config.copy(leadMinutes = leads[it])) },
+                )
+            }
+            Tile {
                 Text("Quick add", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Day before month (3/12 = 3 Dec)", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)

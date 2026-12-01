@@ -47,7 +47,10 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Tray
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.isTraySupported
+import androidx.compose.ui.window.rememberTrayState
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import io.github.cst1.remindr.desktop.ui.AgendaPane
@@ -60,7 +63,9 @@ import io.github.cst1.remindr.desktop.ui.TodayPane
 import io.github.cst1.remindr.desktop.ui.timeFormat
 import kotlinx.coroutines.delay
 import javax.imageio.ImageIO
+import java.time.LocalDateTime
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 enum class Tab(val label: String, val on: ImageVector, val off: ImageVector) {
     TODAY("Today", RemindrIcons.Sun, RemindrIcons.Sun),
@@ -70,6 +75,11 @@ enum class Tab(val label: String, val on: ImageVector, val off: ImageVector) {
 }
 
 fun main() = application {
+    val scope = rememberCoroutineScope()
+    val store = remember { Store(scope) }
+    var visible by remember { mutableStateOf(true) }
+    val tray = rememberTrayState()
+    val traySupported = remember { isTraySupported }
     val state = rememberWindowState(size = DpSize(1180.dp, 800.dp))
     var tab by remember { mutableStateOf(System.getProperty("remindr.tab")?.let { t -> Tab.entries.firstOrNull { it.name.equals(t, true) } } ?: Tab.TODAY) }
     val quickAdd = remember { FocusRequester() }
@@ -77,8 +87,48 @@ fun main() = application {
     val icon = remember {
         Thread.currentThread().contextClassLoader.getResourceAsStream("remindr.png")?.use { BitmapPainter(ImageIO.read(it).toComposeImageBitmap()) }
     }
+    LaunchedEffect(Unit) {
+        runCatching {
+            val desktop = java.awt.Desktop.getDesktop()
+            if (desktop.isSupported(java.awt.Desktop.Action.APP_EVENT_REOPENED)) {
+                desktop.addAppEventListener(java.awt.desktop.AppReopenedListener { visible = true })
+            }
+        }
+    }
+    LaunchedEffect(store.config.davReady) {
+        while (store.config.davReady) {
+            store.refresh()
+            delay(5.minutes)
+        }
+    }
+    LaunchedEffect(refresh) { if (refresh > 0) store.refresh() }
+    LaunchedEffect(Unit) {
+        val told = mutableSetOf<String>()
+        while (true) {
+            val now = LocalDateTime.now()
+            HeadsUp.due(store.visible, now, store.config.leadMinutes, told)?.let { e ->
+                told += e.key
+                tray.sendNotification(HeadsUp.notification(e, store.visible, now))
+            }
+            delay(20.seconds)
+        }
+    }
+    if (traySupported && icon != null) {
+        Tray(
+            icon = icon,
+            state = tray,
+            tooltip = HeadsUp.next(store.visible, LocalDateTime.now())?.let { "Next: ${it.title} at ${it.start.format(timeFormat)}" } ?: "remindr",
+            menu = {
+                Item("Open remindr", onClick = { visible = true })
+                Item("Sync now", onClick = { store.refresh() })
+                Separator()
+                Item("Quit remindr", onClick = ::exitApplication)
+            },
+        )
+    }
     Window(
-        onCloseRequest = ::exitApplication,
+        visible = visible,
+        onCloseRequest = { if (traySupported) visible = false else exitApplication() },
         title = "remindr",
         icon = icon,
         state = state,
@@ -99,24 +149,15 @@ fun main() = application {
             true
         },
     ) {
-        App(tab, { tab = it }, quickAdd, refresh)
+        App(store, tab, { tab = it }, quickAdd)
     }
 }
 
 @Composable
-fun App(tab: Tab, onTab: (Tab) -> Unit, quickAdd: FocusRequester, refreshTick: Int) {
-    val scope = rememberCoroutineScope()
-    val store = remember { Store(scope) }
+fun App(store: Store, tab: Tab, onTab: (Tab) -> Unit, quickAdd: FocusRequester) {
     val snackbar = remember { SnackbarHostState() }
     var open by remember { mutableStateOf<DEvent?>(null) }
     LaunchedEffect(Unit) { if (!store.config.davReady) onTab(Tab.SETTINGS) }
-    LaunchedEffect(store.config.davReady) {
-        while (store.config.davReady) {
-            store.refresh()
-            delay(5.minutes)
-        }
-    }
-    LaunchedEffect(refreshTick) { if (refreshTick > 0) store.refresh() }
     LaunchedEffect(store.toast) {
         store.toast?.let {
             snackbar.showSnackbar(it)

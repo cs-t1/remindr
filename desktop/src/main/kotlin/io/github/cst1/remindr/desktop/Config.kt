@@ -16,6 +16,7 @@ data class Config(
     val hermesKey: String = "",
     val hermesConversation: String = "remindr-planning",
     val dayFirstDates: Boolean = true,
+    val leadMinutes: Int = 5,
 ) {
     val davReady: Boolean get() = davUrl.isNotBlank() && davUser.isNotBlank() && davPassword.isNotBlank()
     val hermesReady: Boolean get() = hermesUrl.isNotBlank() && hermesKey.isNotBlank()
@@ -40,6 +41,7 @@ object ConfigStore {
             hermesKey = str("hermesKey"),
             hermesConversation = str("hermesConversation", "remindr-planning"),
             dayFirstDates = (m["dayFirstDates"] as? Boolean) ?: true,
+            leadMinutes = (m["leadMinutes"] as? Number)?.toInt() ?: 5,
         )
     }
 
@@ -57,6 +59,7 @@ object ConfigStore {
             "hermesKey" to c.hermesKey,
             "hermesConversation" to c.hermesConversation,
             "dayFirstDates" to c.dayFirstDates,
+            "leadMinutes" to c.leadMinutes,
         )
         Schemas.mapper.writerWithDefaultPrettyPrinter().writeValue(tmp.toFile(), m)
         Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
