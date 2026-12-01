@@ -30,6 +30,9 @@ class SmartService(private val secrets: SecretStore) {
             .onFailure { android.util.Log.e("remindr", "Hermes client", it) }
     }
 
+    fun hermesReady(settings: AppSettings): Boolean =
+        normalizeBaseUrl(settings.hermesUrl, requireV1 = true) != null && secrets.get(SecretStore.HERMES_KEY) != null
+
     private val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm")
     private val dayFmt = DateTimeFormatter.ofPattern("EEEE yyyy-MM-dd HH:mm")
 

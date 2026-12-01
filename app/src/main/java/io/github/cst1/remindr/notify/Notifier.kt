@@ -242,7 +242,8 @@ class AlarmReceiver : BroadcastReceiver() {
             Actions.FOCUS_EXTEND -> c.focus.extend(intent.getIntExtra(Actions.EXTRA_MINUTES, 10))
             Actions.MORNING_BRIEF -> {
                 runCatching { c.advisor.refreshTravel() }
-                Notifications.brief(app, c.morningBrief())
+                val digest = c.wake.freshDigest()
+                if (digest != null) Notifications.brief(app, digest.head to digest.body, public = true) else Notifications.brief(app, c.morningBrief())
                 c.scheduler.scheduleMorningBrief(c.settings.current().morningBrief)
             }
             Actions.CHECK_IN_NUDGE -> {
@@ -426,7 +427,7 @@ object Notifications {
         runCatching { NotificationManagerCompat.from(context).notify(9, n) }
     }
 
-    fun brief(context: Context, brief: Pair<String, String>) {
+    fun brief(context: Context, brief: Pair<String, String>, public: Boolean = false, silent: Boolean = false) {
         if (!canPost(context)) return
         val open = PendingIntent.getActivity(
             context, 5,
@@ -438,6 +439,8 @@ object Notifications {
             .setContentTitle(brief.first)
             .setContentText(brief.second.lineSequence().firstOrNull().orEmpty())
             .setStyle(NotificationCompat.BigTextStyle().bigText(brief.second))
+            .setVisibility(if (public) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE)
+            .setSilent(silent)
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()

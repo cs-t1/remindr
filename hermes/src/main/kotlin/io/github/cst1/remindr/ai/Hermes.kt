@@ -34,6 +34,15 @@ class HermesClient(baseUrl: String, apiKey: String, private val conversation: St
         return HermesReply(prose, PlanRules.validate(DayAdvice("", proposals), ctx).proposals)
     }
 
+    suspend fun digest(ctx: PlanContext): String {
+        val text = try {
+            runs.run(input(DIGEST, ctx), INSTRUCTIONS, {}, {}, unattended = true)
+        } catch (e: RunsUnsupported) {
+            return send(DIGEST, ctx).text
+        }
+        return extract(text).first
+    }
+
     data class Leg(val id: Long, val from: String, val to: String, val arriveBy: LocalDateTime)
 
     suspend fun travelTimes(legs: List<Leg>, mode: String, onControl: (RunControl?) -> Unit, onStatus: (String) -> Unit): Map<Long, Int> {
@@ -136,6 +145,12 @@ class HermesClient(baseUrl: String, apiKey: String, private val conversation: St
         private val TRAVEL = Regex("```remindr-travel\\s*(\\{.*?\\})\\s*```", RegexOption.DOT_MATCHES_ALL)
         private val TASKS = Regex("```remindr-tasks\\s*(\\{.*?\\})\\s*```", RegexOption.DOT_MATCHES_ALL)
         private val BLOCK = Regex("```remindr-plan\\s*(\\{.*?\\})\\s*```", RegexOption.DOT_MATCHES_ALL)
+
+        val DIGEST = """
+            My wake-up alarm is about to ring. Write today's digest for my lock screen, short enough to read half asleep.
+            First line: a headline of at most six words. Then at most five lines, each under 70 characters: my first commitment and when I have to leave for it, what today really asks of me, the one to-do that matters most, anything unusual, and one kind nudge that fits how I slept.
+            Start a line with its time when it has one. Plain text only: no markdown, no bullets, no questions, no plan block. Don't change anything.
+        """.trimIndent()
 
         val INSTRUCTIONS = """
             This conversation comes from remindr, my calendar, notes and reminders app. Each message starts with a fresh [remindr context] block: my events, open to-dos, energy curve and current energy, sleep, and commute. Treat it as the current truth about my schedule.

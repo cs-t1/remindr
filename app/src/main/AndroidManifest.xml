@@ -84,6 +84,11 @@
             android:foregroundServiceType="mediaPlayback" />
 
         <service
+            android:name=".alarm.DigestService"
+            android:exported="false"
+            android:foregroundServiceType="shortService" />
+
+        <service
             android:name=".capture.QuickAddTile"
             android:exported="true"
             android:icon="@drawable/ic_shortcut_add"

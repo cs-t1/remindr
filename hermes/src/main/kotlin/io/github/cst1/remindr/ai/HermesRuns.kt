@@ -28,7 +28,13 @@ class HermesRuns(baseUrl: String, key: String, private val session: String) {
         }
     }
 
-    suspend fun run(input: String, instructions: String, onControl: (RunControl?) -> Unit, onStatus: (String) -> Unit): String {
+    suspend fun run(
+        input: String,
+        instructions: String,
+        onControl: (RunControl?) -> Unit,
+        onStatus: (String) -> Unit,
+        unattended: Boolean = false,
+    ): String {
         val started = call("POST", "/runs", mapOf("input" to input, "instructions" to instructions, "session_id" to session, "model" to "hermes"))
         val runId = started.path("run_id").asText().ifBlank { started.path("id").asText() }
         if (runId.isBlank()) throw IllegalStateException("Hermes didn't return a run id")
@@ -50,7 +56,11 @@ class HermesRuns(baseUrl: String, key: String, private val session: String) {
             val control = st.path("pending_controls").firstOrNull()?.let { parseControl(runId, it) }
             if (control?.requestId != shown) {
                 shown = control?.requestId
-                onControl(control)
+                when {
+                    control == null || !unattended -> onControl(control)
+                    control.kind == "clarify" -> clarify(control, NOBODY_HERE)
+                    else -> approve(control, "deny")
+                }
             }
             onStatus(if (control != null) "Waiting for you" else status.replace('_', ' ').ifBlank { "working" })
             delay(1500)
@@ -78,5 +88,9 @@ class HermesRuns(baseUrl: String, key: String, private val session: String) {
 
     suspend fun clarify(c: RunControl, answer: String) {
         call("POST", "/runs/${c.runId}/clarify", mapOf("request_id" to c.requestId, "execution_generation" to c.generation, "answer" to answer))
+    }
+
+    private companion object {
+        const val NOBODY_HERE = "Nobody can answer right now. Use your best judgement with what you have."
     }
 }

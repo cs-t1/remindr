@@ -33,8 +33,15 @@ import androidx.core.content.getSystemService
 import io.github.cst1.remindr.AppContainer
 import io.github.cst1.remindr.MainActivity
 import io.github.cst1.remindr.R
+import io.github.cst1.remindr.domain.DayDigest
 import io.github.cst1.remindr.domain.WakeRules
+import io.github.cst1.remindr.notify.Notifications
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Duration
 import java.time.Instant
 
@@ -51,6 +58,55 @@ class WakeAlarms(private val context: Context, private val c: AppContainer) {
     private fun showIntent(): PendingIntent = PendingIntent.getActivity(
         context, 922, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
     )
+
+    private fun prepIntent(): PendingIntent = PendingIntent.getForegroundService(
+        context, 923, Intent(context, DigestService::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    data class StoredDigest(val digest: DayDigest, val at: Long) {
+        fun fresh(now: Long = System.currentTimeMillis()): Boolean = now - at in 0..FRESH_MS
+    }
+
+    private val fetching = Mutex()
+    private val _digest = MutableStateFlow(storedDigest())
+    val digest: StateFlow<StoredDigest?> = _digest
+    private val _asking = MutableStateFlow(false)
+    val asking: StateFlow<Boolean> = _asking
+
+    private fun storedDigest(): StoredDigest? {
+        val head = prefs.getString(KEY_DIGEST_HEAD, null) ?: return null
+        val lines = prefs.getString(KEY_DIGEST_LINES, null).orEmpty().lines().filter { it.isNotBlank() }
+        return StoredDigest(DayDigest(head, lines), prefs.getLong(KEY_DIGEST_AT, 0))
+    }
+
+    suspend fun fetchDigest(): StoredDigest? = fetching.withLock {
+        _digest.value?.takeIf { System.currentTimeMillis() - it.at in 0..RECENT_MS }?.let { return it }
+        val settings = c.settings.current()
+        if (!c.smart.hermesReady(settings)) return null
+        val client = c.smart.hermes(settings).getOrNull() ?: return null
+        _asking.value = true
+        try {
+            val text = withTimeoutOrNull(DIGEST_TIMEOUT_MS) { runCatching { client.digest(c.advisor.context("", days = 1)) }.getOrNull() }
+            val parsed = text?.let(DayDigest::parse) ?: return null
+            val stored = StoredDigest(parsed, System.currentTimeMillis())
+            prefs.edit()
+                .putString(KEY_DIGEST_HEAD, parsed.head)
+                .putString(KEY_DIGEST_LINES, parsed.body)
+                .putLong(KEY_DIGEST_AT, stored.at)
+                .apply()
+            _digest.value = stored
+            stored
+        } finally {
+            _asking.value = false
+        }
+    }
+
+    fun freshDigest(): DayDigest? = _digest.value?.takeIf { it.fresh() }?.digest
+
+    suspend fun digestToLockScreen() {
+        val d = fetchDigest()?.digest ?: freshDigest() ?: return
+        Notifications.brief(context, d.head to d.body, public = true, silent = true)
+    }
 
     data class NextAlarm(val eventId: Long, val at: Instant, val end: Instant, val title: String, val recurring: Boolean, val writable: Boolean)
 
@@ -96,22 +152,31 @@ class WakeAlarms(private val context: Context, private val c: AppContainer) {
             cancel()
             return
         }
-        set(next.at.toEpochMilli(), next.title)
+        set(next.at.toEpochMilli(), next.title, digest = c.smart.hermesReady(c.settings.current()))
     }
 
     fun snooze(title: String, minutes: Long = SNOOZE_MINUTES) {
         val at = System.currentTimeMillis() + minutes * 60_000
         prefs.edit().putLong(KEY_SNOOZE, at).apply()
-        set(at, title)
+        set(at, title, digest = false)
     }
 
     fun clearSnooze() = prefs.edit().remove(KEY_SNOOZE).apply()
 
-    private fun set(at: Long, title: String) {
+    private fun set(at: Long, title: String, digest: Boolean) {
         alarms.setAlarmClock(AlarmManager.AlarmClockInfo(at, showIntent()), fireIntent(title))
+        val prep = at - PREP_LEAD_MS
+        when {
+            !digest || prep <= System.currentTimeMillis() -> alarms.cancel(prepIntent())
+            Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms() -> alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, prep, prepIntent())
+            else -> alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, prep, prepIntent())
+        }
     }
 
-    private fun cancel() = alarms.cancel(fireIntent(""))
+    private fun cancel() {
+        alarms.cancel(fireIntent(""))
+        alarms.cancel(prepIntent())
+    }
 
     companion object {
         const val ACTION_RING = "remindr.WAKE_RING"
@@ -122,6 +187,13 @@ class WakeAlarms(private val context: Context, private val c: AppContainer) {
         val LOOKAHEAD: Duration = Duration.ofDays(14)
         private const val KEY_SNOOZE = "snooze_until"
         private const val KEY_SKIP = "skip"
+        private const val KEY_DIGEST_HEAD = "digest_head"
+        private const val KEY_DIGEST_LINES = "digest_lines"
+        private const val KEY_DIGEST_AT = "digest_at"
+        private const val PREP_LEAD_MS = 4 * 60_000L
+        private const val DIGEST_TIMEOUT_MS = 90_000L
+        private const val RECENT_MS = 30 * 60_000L
+        private const val FRESH_MS = 3 * 60 * 60_000L
     }
 }
 
@@ -140,7 +212,10 @@ class AlarmRingService : Service() {
             WakeAlarms.ACTION_STOP -> {
                 c.wake.clearSnooze()
                 stopRinging()
-                c.scope.launch { c.wake.refresh() }
+                c.scope.launch {
+                    c.wake.refresh()
+                    c.wake.digestToLockScreen()
+                }
                 return START_NOT_STICKY
             }
             WakeAlarms.ACTION_SNOOZE -> {
@@ -155,6 +230,7 @@ class AlarmRingService : Service() {
         c.wake.clearSnooze()
         ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         startRinging()
+        c.scope.launch { c.wake.fetchDigest() }
         handler.postDelayed({
             stopRinging()
             c.scope.launch { c.wake.refresh() }
@@ -186,7 +262,7 @@ class AlarmRingService : Service() {
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
-            .setContentText("Good morning")
+            .setContentText("Time to get up")
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -297,5 +373,36 @@ class AlarmRingService : Service() {
         @Volatile
         var ringing: String? = null
             private set
+    }
+}
+
+class DigestService : Service() {
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val c = (application as io.github.cst1.remindr.RemindrApp).container
+        getSystemService<NotificationManager>()!!
+            .createNotificationChannel(NotificationChannel(CHANNEL, "Morning digest", NotificationManager.IMPORTANCE_MIN))
+        val notification = NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("Getting your morning digest")
+            .setSilent(true)
+            .build()
+        ServiceCompat.startForeground(
+            this, NOTIFICATION_ID, notification,
+            if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE else 0,
+        )
+        c.scope.launch {
+            c.wake.fetchDigest()
+            stopSelf(startId)
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int) = stopSelf()
+
+    companion object {
+        const val CHANNEL = "digest_prep"
+        const val NOTIFICATION_ID = 22
     }
 }

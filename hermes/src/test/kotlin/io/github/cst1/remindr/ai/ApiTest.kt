@@ -88,6 +88,29 @@ class ApiTest {
     }
 
     @Test
+    fun digestRunsUnattendedAndDeniesApprovals() = runBlocking {
+        var state = "waiting"
+        handler = { method, path, body ->
+            when {
+                method == "POST" && path == "/v1/runs" -> 202 to json(mapOf("run_id" to "run_1", "status" to "queued"))
+                method == "POST" && path == "/v1/runs/run_1/approval" -> {
+                    state = if ("\"deny\"" in body) "denied" else "approved"
+                    200 to "{}"
+                }
+                path == "/v1/runs/run_1" && state == "waiting" -> 200 to json(
+                    mapOf("status" to "waiting_for_approval", "pending_controls" to listOf(mapOf("prompt_id" to "p1", "kind" to "approval", "description" to "Send an email"))),
+                )
+                path == "/v1/runs/run_1" && state == "denied" -> 200 to json(mapOf("status" to "completed", "output" to "A calm Tuesday\n09:00 standup, leave by 08:35"))
+                else -> 404 to "{}"
+            }
+        }
+        val text = HermesClient(base, "secret", "remindr-planning").digest(ctx)
+        assertEquals("A calm Tuesday\n09:00 standup, leave by 08:35", text)
+        assertTrue("lock screen" in seen.first { it.second == "/v1/runs" }.third)
+        assertEquals(1, seen.count { it.second.endsWith("/approval") })
+    }
+
+    @Test
     fun fallsBackToResponsesWhenThereIsNoRunsApi() = runBlocking {
         handler = { _, path, _ ->
             if (path == "/v1/responses") 200 to json(mapOf("output" to listOf(mapOf("type" to "message", "content" to listOf(mapOf("type" to "output_text", "text" to plan)))))) else 404 to json(mapOf("error" to mapOf("message" to "not found")))
