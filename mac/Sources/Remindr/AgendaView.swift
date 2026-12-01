@@ -64,9 +64,12 @@ private struct AgendaList: View {
                 ForEach(days, id: \.self) { day in
                     let items = events.filter { $0.occurs(on: day) }
                     if !items.isEmpty || cal.isDateInToday(day) {
-                        SectionHeader(title: Fmt.dayTitle(day), detail: cal.isDateInToday(day) || cal.isDateInTomorrow(day) ? Fmt.day.string(from: day) : nil)
+                        HStack(alignment: .firstTextBaseline) {
+                            SectionHeader(title: Fmt.dayTitle(day), detail: cal.isDateInToday(day) || cal.isDateInTomorrow(day) ? Fmt.day.string(from: day) : nil)
+                            if !items.isEmpty { LoadDot(load: store.load(on: day)) }
+                        }
                         if items.isEmpty { Text("Nothing planned").foregroundStyle(.secondary) }
-                        DayList(events: items, now: store.now)
+                        DayList(events: items, now: store.now, suggestions: store.suggestions(on: day))
                     }
                 }
             }

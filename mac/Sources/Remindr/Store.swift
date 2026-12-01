@@ -26,6 +26,7 @@ final class Store {
     var tasks: [TaskItem] = []
     var now = Date()
     var toast: String?
+    var toastUndo: (() -> Void)?
     var focus: FocusTimer? {
         didSet { scheduleFocusEnd() }
     }
@@ -141,7 +142,7 @@ final class Store {
             end: e.endDate,
             allDay: e.isAllDay,
             location: (e.location ?? "").isEmpty ? nil : e.location,
-            notes: notes.map { EnergyMarker.write($0, nil) }.flatMap { $0.isEmpty ? nil : $0 },
+            notes: MeetLink.stripInvite(notes.map { EnergyMarker.write($0, nil) }),
             color: Color(cg: e.calendar?.cgColor),
             calendarId: e.calendar?.calendarIdentifier ?? "",
             calendarTitle: e.calendar?.title ?? "",
@@ -287,6 +288,52 @@ final class Store {
         let id = e.ekId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? e.ekId
         if let url = URL(string: "ical://ekevent/\(id)?method=show&options=more"), NSWorkspace.shared.open(url) { return }
         NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Calendar.app"))
+    }
+
+    // MARK: Day load and gap suggestions
+
+    private func blocks(on day: Date) -> [Block] {
+        visible.filter { !$0.allDay && !$0.declined && $0.occurs(on: day) }.map { Block(title: $0.title, start: $0.start, end: $0.end, energy: $0.energy) }
+    }
+
+    func load(on day: Date) -> Load { DayLoad.level(blocks(on: day)) }
+
+    func suggestions(on day: Date) -> [GapSuggestion] {
+        let cal = Calendar.current
+        guard cal.startOfDay(for: day) <= cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now))! else { return [] }
+        let slots = prefs.quickSchedules.map { QuickSlot(name: $0.name, minutes: $0.minutes, flexible: $0.flexible, maxMinutes: $0.maxMinutes, energy: $0.energy) }
+        return GapSuggestions.forDay(day, now: now, busy: blocks(on: day), slots: slots)
+    }
+
+    func fit(_ g: GapSuggestion) {
+        if sample {
+            toast = "\(g.slot.name) added at \(Fmt.time.string(from: g.start))"
+            return
+        }
+        let named = prefs.quickSchedules.first { $0.name == g.slot.name }?.calendar
+        guard let cal = named.flatMap({ name in writableCalendars.first { $0.title.caseInsensitiveCompare(name) == .orderedSame } }) ?? calendarFor(tags: []) else {
+            toast = "No calendar you can write to"
+            return
+        }
+        let e = EKEvent(eventStore: ek)
+        e.title = g.slot.name
+        e.startDate = g.start
+        e.endDate = g.end
+        e.calendar = cal
+        let notes = EnergyMarker.write(nil, g.slot.energy)
+        e.notes = notes.isEmpty ? nil : notes
+        do {
+            try ek.save(e, span: .thisEvent)
+            toastUndo = { [weak self] in
+                guard let self else { return }
+                try? self.ek.remove(e, span: .thisEvent)
+                self.reload()
+            }
+            toast = "\(g.slot.name) added at \(Fmt.time.string(from: g.start))"
+            reload()
+        } catch {
+            toast = "Couldn't add it: \(error.localizedDescription)"
+        }
     }
 
     // MARK: Tasks

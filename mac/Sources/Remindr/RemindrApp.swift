@@ -63,10 +63,43 @@ struct RemindrApp: App {
         let store = Store(sample: args.contains("--sample"))
         AppDelegate.store = store
         _store = State(initialValue: store)
+        if let i = args.firstIndex(of: "--check-hermes"), i + 1 < args.count {
+            Self.checkHermes(args[i + 1])
+        }
         if let i = args.firstIndex(of: "--render-shots"), i + 1 < args.count {
             Shots.render(store: store, to: URL(fileURLWithPath: args[i + 1]))
             exit(0)
         }
+    }
+
+    private static func checkHermes(_ raw: String) -> Never {
+        guard let url = HermesClient.normalize(raw) else {
+            print("bad url")
+            exit(2)
+        }
+        let client = HermesClient(baseURL: url, key: ProcessInfo.processInfo.environment["REMINDR_HERMES_KEY"] ?? "", conversation: "remindr-planning")
+        let done = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var code: Int32 = 1
+        Task.detached {
+            do {
+                print("models: \(try await client.models())")
+                let ctx = PlanContext(now: Date(), events: [], todos: [], calendars: [], warnings: [])
+                let reply = try await client.send(PlanRequest.organize(.today).prompt, context: ctx, onControl: { ctl in
+                    if let ctl {
+                        print("asked: \(ctl.text)")
+                        Task.detached { try? await client.approve(ctl, choice: "once") }
+                    }
+                }, onStatus: { _ in })
+                print("reply: \(reply.text)")
+                print("proposals: \(reply.proposals.map(\.title))")
+                code = 0
+            } catch {
+                print("failed: \(error.localizedDescription)")
+            }
+            done.signal()
+        }
+        done.wait()
+        exit(code)
     }
 
     var body: some Scene {
@@ -145,17 +178,30 @@ struct Toast: View {
 
     var body: some View {
         if let text = store.toast {
-            Text(text)
-                .font(.callout)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(.regularMaterial, in: Capsule())
-                .padding(.bottom, 20)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-                .task(id: text) {
-                    try? await Task.sleep(nanoseconds: 3_000_000_000)
-                    withAnimation { store.toast = nil }
+            HStack(spacing: 12) {
+                Text(text)
+                if let undo = store.toastUndo {
+                    Button("Undo") {
+                        undo()
+                        store.toastUndo = nil
+                        store.toast = nil
+                    }
+                    .buttonStyle(.link)
                 }
+            }
+            .font(.callout)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(.regularMaterial, in: Capsule())
+            .padding(.bottom, 20)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .task(id: text) {
+                try? await Task.sleep(nanoseconds: store.toastUndo == nil ? 3_000_000_000 : 6_000_000_000)
+                withAnimation {
+                    store.toast = nil
+                    store.toastUndo = nil
+                }
+            }
         }
     }
 }

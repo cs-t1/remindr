@@ -13,11 +13,15 @@ struct PlanView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 if !store.hermesReady {
-                    Card {
-                        Text("Connect Hermes to plan").font(.headline)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Connect Hermes to plan").font(.title3.weight(.semibold))
                         Text("Add your Hermes URL and key in Settings. Each button below sends Hermes your calendar and to-dos and comes back with changes you can apply.").font(.callout)
-                        Button("Open Settings") { openSettings() }
+                        Button("Open Settings") { openSettings() }.buttonStyle(.borderedProminent)
                     }
+                    .foregroundStyle(PillTint.lavender.content)
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(PillTint.lavender.container, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
@@ -31,24 +35,24 @@ struct PlanView: View {
                         .frame(width: 330)
                     }
                     FlowPills {
-                        ForEach(store.prefs.quickSchedules) { q in
-                            Pill(title: q.name, detail: q.summary, symbol: "calendar.badge.plus") {
+                        ForEach(Array(store.prefs.quickSchedules.enumerated()), id: \.element.id) { i, q in
+                            Pill(title: q.name, detail: q.summary, emoji: emojiFor(q.name), tint: PillTint.allCases[i % PillTint.allCases.count]) {
                                 store.run(.quickSchedule(name: q.name, minutes: q.minutes, flexible: q.flexible, maxMinutes: q.maxMinutes, energy: q.energy, calendar: q.calendar, horizon: h))
                             }
                         }
-                        Pill(title: "Edit…", detail: nil, symbol: "slider.horizontal.3", subtle: true) { openSettings() }
+                        Pill(title: "Edit", detail: nil, emoji: "✏️", tint: nil) { openSettings() }
                     }
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Shape the day").font(.headline)
                     FlowPills {
-                        Pill(title: "Organize today", detail: nil, symbol: "square.stack.3d.up") { store.run(.organize(.today)) }
-                        Pill(title: "Organize tomorrow", detail: nil, symbol: "sunrise") { store.run(.organize(.tomorrow)) }
-                        Pill(title: "Organize the week", detail: nil, symbol: "calendar") { store.run(.organize(.week)) }
-                        Pill(title: "Offload today", detail: nil, symbol: "tray.and.arrow.up") { store.run(.offload) }
-                        Pill(title: "Load today more", detail: nil, symbol: "bolt") { store.run(.loadMore) }
-                        Pill(title: "Something else…", detail: nil, symbol: "text.bubble", subtle: true) { asking.toggle() }
+                        Pill(title: "Organize today", detail: nil, emoji: "☀️", tint: .butter) { store.run(.organize(.today)) }
+                        Pill(title: "Organize tomorrow", detail: nil, emoji: "🌅", tint: .peach) { store.run(.organize(.tomorrow)) }
+                        Pill(title: "Organize the week", detail: nil, emoji: "🗓️", tint: .sky) { store.run(.organize(.week)) }
+                        Pill(title: "Offload today", detail: nil, emoji: "🪶", tint: .mint) { store.run(.offload) }
+                        Pill(title: "Load today more", detail: nil, emoji: "⚡", tint: .rose) { store.run(.loadMore) }
+                        Pill(title: "Something else…", detail: nil, emoji: "💬", tint: nil) { asking.toggle() }
                     }
                     if asking {
                         HStack {
@@ -134,23 +138,25 @@ private struct Pill: View {
     @Environment(Store.self) private var store
     let title: String
     let detail: String?
-    let symbol: String
-    var subtle = false
+    let emoji: String
+    let tint: PillTint?
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                Image(systemName: symbol).foregroundStyle(subtle ? Color.secondary : Color.accentColor)
+                Text(emoji).font(.title3)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.body.weight(.medium))
-                    if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+                    Text(title).font(.body.weight(.semibold))
+                    if let detail { Text(detail).font(.caption).opacity(0.75) }
                 }
             }
-            .padding(.horizontal, 14)
+            .foregroundStyle(tint?.content ?? .primary)
+            .padding(.leading, 12)
+            .padding(.trailing, 16)
             .padding(.vertical, detail == nil ? 9 : 7)
-            .background(subtle ? AnyShapeStyle(.clear) : AnyShapeStyle(.background.secondary), in: Capsule())
-            .overlay(Capsule().strokeBorder(.quaternary))
+            .background(tint?.container ?? .clear, in: Capsule())
+            .overlay(Capsule().strokeBorder(tint == nil ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear)))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)

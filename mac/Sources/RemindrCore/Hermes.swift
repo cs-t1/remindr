@@ -52,7 +52,7 @@ public final class HermesClient: @unchecked Sendable {
     public static func normalize(_ raw: String) -> URL? {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return nil }
-        if !s.contains("://") { s = "https://" + s }
+        if !s.contains("://") { s = "http://" + s }
         while s.hasSuffix("/") { s.removeLast() }
         if !s.hasSuffix("/v1") { s += "/v1" }
         return URL(string: s)

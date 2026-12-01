@@ -199,3 +199,81 @@ struct Card<Content: View>: View {
             .background(.background.secondary, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 }
+
+enum PillTint: CaseIterable {
+    case peach, mint, lavender, sky, butter, rose
+
+    private var hex: (UInt32, UInt32, UInt32, UInt32) {
+        switch self {
+        case .peach: (0xFFE3D3, 0x6B3A1F, 0x4A2E22, 0xFFD9C4)
+        case .mint: (0xD5F5E3, 0x1F5A3A, 0x1F3A2C, 0xC4F0D8)
+        case .lavender: (0xE9E5FF, 0x3A2F8A, 0x2E2A55, 0xDCD6FF)
+        case .sky: (0xDCEEFF, 0x1F4A7A, 0x1E3550, 0xCFE4FF)
+        case .butter: (0xFFF0C2, 0x6B4D00, 0x4A3A10, 0xFFE08A)
+        case .rose: (0xFFDDE8, 0x7A1F45, 0x4F2233, 0xFFD0E0)
+        }
+    }
+
+    private static func dynamic(_ light: UInt32, _ dark: UInt32) -> Color {
+        func ns(_ v: UInt32) -> NSColor {
+            NSColor(srgbRed: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255, blue: CGFloat(v & 0xFF) / 255, alpha: 1)
+        }
+        return Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? ns(dark) : ns(light) })
+    }
+
+    var container: Color { Self.dynamic(hex.0, hex.2) }
+    var content: Color { Self.dynamic(hex.1, hex.3) }
+}
+
+func emojiFor(_ name: String) -> String {
+    let n = name.lowercased()
+    func any(_ words: [String]) -> Bool { words.contains { n.contains($0) } }
+    if any(["admin", "email", "mail", "inbox", "paper"]) { return "🗂️" }
+    if any(["sport", "gym", "run", "climb", "swim", "yoga", "bike", "workout"]) { return "🏃" }
+    if any(["deep", "focus", "write", "code"]) { return "🎧" }
+    if any(["walk", "outside", "fresh air"]) { return "🚶" }
+    if any(["read", "book", "study", "learn"]) { return "📖" }
+    if any(["call", "phone"]) { return "📞" }
+    if any(["clean", "chore", "house", "laundry"]) { return "🧺" }
+    if any(["cook", "meal", "lunch", "dinner"]) { return "🍳" }
+    if any(["break", "rest", "nap", "meditat"]) { return "🌿" }
+    return "✨"
+}
+
+struct FitChip: View {
+    @Environment(Store.self) private var store
+    let suggestion: GapSuggestion
+
+    var body: some View {
+        Button { store.fit(suggestion) } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "plus")
+                Text("\(emojiFor(suggestion.slot.name)) \(suggestion.slot.name) fits here")
+                Text("· \(Fmt.time.string(from: suggestion.start)) · \(Fmt.duration(TimeInterval(suggestion.minutes * 60)))").foregroundStyle(.secondary)
+                Spacer()
+            }
+            .font(.callout)
+            .padding(.vertical, 8)
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity)
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.secondary.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Add \(suggestion.slot.name) to your calendar here")
+    }
+}
+
+struct LoadDot: View {
+    let load: Load
+
+    var body: some View {
+        let color: Color = load == .heavy ? .red : load == .moderate ? .orange : load == .light ? .green : .secondary
+        HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text("\(load.label) day")
+        }
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
+    }
+}

@@ -42,32 +42,38 @@ remindr talks to the Hermes gateway's OpenAI-compatible API server (`/v1/respons
 2. Make it reachable from the phone — it binds to `127.0.0.1:8642` by default. Over Tailscale: `tailscale serve --bg 8642`, then use `https://<machine>.<tailnet>.ts.net/v1`; or set `API_SERVER_HOST=0.0.0.0` on a trusted network.
 3. In remindr → Settings → Assistant, pick **Hermes**, paste the URL and the key.
 
-Each message to Hermes starts with a `[remindr context]` block (events with ids and a movable flag, open to-dos, energy curve, sleep, commute). Hermes answers in prose and may end with a fenced `remindr-plan` JSON block, which the app shows as applicable cards. Hermes never writes to your calendars itself: the phone and the desktop app apply the cards you accept.
+Each message to Hermes starts with a `[remindr context]` block (events with ids and a movable flag, open to-dos, energy curve, sleep, commute). Hermes answers in prose and may end with a fenced `remindr-plan` JSON block, which the app shows as applicable cards. Hermes never writes to your calendars itself: the phone and the Mac app apply the cards you accept.
 
-## Desktop companion
+## Mac app
 
-`desktop/` is a Compose Multiplatform app for macOS and Linux with three panes:
+`mac/` is a native SwiftUI app (macOS 14 or later, Apple silicon), about 1 MB to download.
 
-- **Today** — what's on now or next with the time left, heads-ups, today's events with the free time between them, tomorrow and the rest of the week, and the same quick add as the phone (`#work` sends an event to the calendar named Work).
-- **Agenda** — a 30-day list or a week grid in calendar colours; ⌘/Ctrl-scroll zooms the grid. Click an event for its details, or to delete it (just that day, for a repeating one).
-- **Plan** — the Hermes chat, in the same conversation as the phone, with apply-able proposal cards and approval prompts.
+- **Today** — what's on now or next with the time left and Join for Meet calls, heads-ups, today with the free time between events and "fits here" chips for your quick schedules, what's due, tomorrow and the rest of the week.
+- **Agenda** — a 30-day list with each day's load, or a week grid you pinch to zoom.
+- **Tasks** — your reminder lists: tick a task off, or schedule it from a menu (today, this evening, tomorrow, the weekend, next week, a date and time).
+- **Plan** — the same pills as the phone: quick schedules for today, tomorrow, this week or this month, organize, offload, load more, and free text. Results come back as cards you apply. Quick schedules are edited in Settings.
+- **Floating timer** (⌘T) — a small always-on-top panel with the current block's countdown, what's next, Join, and 15/25/50-minute focus timers.
+- **Menu bar** — the current or next event, today's remaining events, and the timer toggle. Heads-ups arrive as notifications a few minutes before each event, even when the window is closed.
 
-It reads and writes your calendars over CalDAV (Nextcloud or any CalDAV server), so it sees the same events DAVx⁵ syncs to the phone. It lives in the menu bar too: closing the window keeps it there, showing what's next, with a heads-up a few minutes before each event ("Wrap up Deep work → Lunch"). Reminders and notes stay on the phone.
+It reads calendars and reminders through macOS, so it sees whatever accounts you added under System Settings › Internet Accounts. For Nextcloud, add a CalDAV account there with Calendars and Reminders turned on; no password is stored in remindr. Invitations show your reply and open in Calendar to change it, because macOS doesn't let other apps answer them. The Hermes URL and conversation live in Settings, and the key in your keychain.
 
 ```bash
-./gradlew :desktop:run
+cd mac
+./test.sh          # unit tests (Command Line Tools are enough, no Xcode)
+./build.sh         # .build/dist/remindr.app and a DMG
 ```
 
-In Settings, enter the DAV URL (Nextcloud: `https://<cloud>/remote.php/dav`), your username and an app password, then the Hermes URL, key and conversation name. They're saved in `~/.config/remindr/config.json` (`$XDG_CONFIG_HOME/remindr` if set), readable only by you.
+The build is ad-hoc signed, not notarized: the first time, macOS blocks it and you allow it under System Settings › Privacy & Security › Open Anyway.
 
-Shortcuts: ⌘1 / ⌘2 / ⌘3 switch panes, ⌘, opens Settings, ⌘N jumps to quick add, ⌘R syncs.
+Shortcuts: ⌘1–⌘4 switch panes, ⌘N quick add, ⌘T floating timer, ⌘R refresh, ⌘, Settings.
 
-To build a `.dmg` (or a `.deb` on Linux), run `./gradlew :desktop:packageDmg`. If the checkout sits in an iCloud-synced folder, codesigning rejects the Finder metadata iCloud adds there, so build outside it: `./gradlew :desktop:packageDmg -Premindr.distDir=/tmp/remindr-dist`.
+The older Compose Multiplatform app in `desktop/` (its own CalDAV client, macOS and Linux) is no longer developed; its last build is the `desktop-v1.0.3` release.
 
 ## Layout
 
 - `core/` — plain Kotlin/JVM: quick-add parser, energy and intake model, insights, day checks, transition planner, session spreading, plan vs reality, wake rules, plan context. Shared with the desktop companion.
 - `hermes/` — plain Kotlin/JVM Hermes client (responses, runs with approvals, OpenAI-compatible structured calls), shared by the phone and the desktop.
-- `desktop/` — the Compose Multiplatform desktop companion and its CalDAV client.
+- `mac/` — the SwiftUI Mac app (`RemindrCore` holds the logic shared in spirit with `core/`, ported to Swift with the same tests).
+- `desktop/` — the retired Compose Multiplatform desktop app and its CalDAV client.
 - `app/` — the Android app (Compose, Material 3 Expressive, Room, Glance, Health Connect, the OpenAI Java SDK for Hermes' OpenAI-compatible API).
 - `flake.nix` — JDK 17, Android SDK and the emulator.

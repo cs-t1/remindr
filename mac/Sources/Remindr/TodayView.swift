@@ -26,8 +26,11 @@ struct TodayView: View {
                         ForEach(warnings, id: \.self) { Text("• \($0)").font(.callout) }
                     }
                 }
-                SectionHeader(title: "Today", detail: todays.isEmpty ? "Nothing planned" : "\(todays.count) event\(todays.count == 1 ? "" : "s")")
-                DayList(events: todays, now: now)
+                HStack(alignment: .firstTextBaseline) {
+                    SectionHeader(title: "Today", detail: todays.isEmpty ? "Nothing planned" : "\(todays.count) event\(todays.count == 1 ? "" : "s")")
+                    LoadDot(load: store.load(on: today))
+                }
+                DayList(events: todays, now: now, suggestions: store.suggestions(on: today))
                 if !dueTasks.isEmpty {
                     SectionHeader(title: "Due today", detail: "\(dueTasks.count)")
                     ForEach(dueTasks) { TaskRow(task: $0, overdue: ($0.due ?? now) < today) }
@@ -35,7 +38,7 @@ struct TodayView: View {
                 let tomorrows = events.filter { $0.occurs(on: tomorrow) }
                 SectionHeader(title: "Tomorrow", detail: Fmt.day.string(from: tomorrow))
                 if tomorrows.isEmpty { Text("Nothing planned").foregroundStyle(.secondary) }
-                ForEach(tomorrows) { EventRow(event: $0, now: now) }
+                DayList(events: tomorrows, now: now, suggestions: store.suggestions(on: tomorrow))
                 let later = week.flatMap { d in events.filter { $0.occurs(on: d) && cal.isDate($0.start, inSameDayAs: d) } }
                 if !later.isEmpty {
                     SectionHeader(title: "Rest of the week")
@@ -127,20 +130,46 @@ private struct NowCard: View {
 struct DayList: View {
     let events: [Event]
     let now: Date
+    var suggestions: [GapSuggestion] = []
+
+    private enum Entry: Identifiable {
+        case event(Event)
+        case fit(GapSuggestion)
+
+        var id: String {
+            switch self {
+            case .event(let e): "e" + e.id
+            case .fit(let g): "g" + g.id
+            }
+        }
+
+        var start: Date {
+            switch self {
+            case .event(let e): e.start
+            case .fit(let g): g.start
+            }
+        }
+    }
 
     var body: some View {
         let allDay = events.filter(\.allDay)
         let timed = events.filter { !$0.allDay }
+        let entries = (timed.map(Entry.event) + suggestions.map(Entry.fit)).sorted { $0.start < $1.start }
         VStack(alignment: .leading, spacing: 6) {
             ForEach(allDay) { EventRow(event: $0, now: now) }
-            ForEach(Array(timed.enumerated()), id: \.element.id) { i, e in
-                if i > 0, !e.declined {
-                    let lastEnd = timed[..<i].filter { !$0.declined }.map(\.end).max()
-                    if let lastEnd, e.start.timeIntervalSince(lastEnd) >= 20 * 60 {
-                        GapRow(minutes: Int(e.start.timeIntervalSince(lastEnd) / 60))
+            ForEach(Array(entries.enumerated()), id: \.element.id) { i, entry in
+                switch entry {
+                case .fit(let g):
+                    FitChip(suggestion: g)
+                case .event(let e):
+                    if i > 0, !e.declined, case .event = entries[i - 1] {
+                        let lastEnd = timed.filter { !$0.declined && $0.start < e.start }.map(\.end).max()
+                        if let lastEnd, e.start.timeIntervalSince(lastEnd) >= 20 * 60 {
+                            GapRow(minutes: Int(e.start.timeIntervalSince(lastEnd) / 60))
+                        }
                     }
+                    EventRow(event: e, now: now)
                 }
-                EventRow(event: e, now: now)
             }
         }
     }

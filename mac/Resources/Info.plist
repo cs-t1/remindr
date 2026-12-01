@@ -14,6 +14,10 @@
     <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsArbitraryLoads</key><true/>
+    </dict>
     <key>NSCalendarsFullAccessUsageDescription</key><string>remindr shows and edits the events in your calendars, including the Nextcloud ones you added under Internet Accounts.</string>
     <key>NSCalendarsUsageDescription</key><string>remindr shows and edits the events in your calendars.</string>
     <key>NSRemindersFullAccessUsageDescription</key><string>remindr shows your task lists so you can tick tasks off and schedule them.</string>

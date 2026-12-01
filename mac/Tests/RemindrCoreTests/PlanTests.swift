@@ -50,3 +50,9 @@ private func d(_ day: Int, _ h: Int, _ m: Int = 0) -> Date {
     let fixed = PlanRequest.quickSchedule(name: "Sport", minutes: 60, flexible: false, maxMinutes: nil, energy: nil, calendar: "Health", horizon: .week)
     #expect(fixed.prompt.contains("exactly 60 minutes long") && fixed.prompt.contains("my Health calendar") && fixed.contextDays == 7)
 }
+
+@Test func hermesAddressesDefaultToPlainHttpAndV1() {
+    #expect(HermesClient.normalize("eros.mesh:8642")?.absoluteString == "http://eros.mesh:8642/v1")
+    #expect(HermesClient.normalize("https://h.example/v1/")?.absoluteString == "https://h.example/v1")
+    #expect(HermesClient.normalize("  ") == nil)
+}
