@@ -84,7 +84,7 @@
             android:foregroundServiceType="mediaPlayback" />
 
         <service
-            android:name=".alarm.DigestService"
+            android:name=".alarm.WakeWorkService"
             android:exported="false"
             android:foregroundServiceType="shortService" />
 

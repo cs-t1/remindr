@@ -79,7 +79,7 @@ class AlarmActivity : ComponentActivity() {
                                     lines.forEach {
                                         Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
                                     }
-                                    val source = if (digest != null) "From Hermes" else if (asking) "Asking Hermes for your day…" else null
+                                    val source = if (digest != null) "From Hermes" else if (asking) "Asking Hermes for your morning brief…" else null
                                     source?.let {
                                         Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 10.dp))
                                     }

@@ -40,6 +40,7 @@ object Channels {
     const val CHECK_IN = "check_in"
     const val TRANSITIONS = "transitions"
     const val BRIEF = "brief"
+    const val ALARM_PLAN = "alarm_plan"
     const val FOCUS = "focus"
     const val COMMUTE = "commute"
 
@@ -66,6 +67,9 @@ object Channels {
                 },
                 NotificationChannel(BRIEF, "Morning brief", NotificationManager.IMPORTANCE_DEFAULT).apply {
                     description = "Your day at a glance, with heads-ups"
+                },
+                NotificationChannel(ALARM_PLAN, "Tomorrow's alarm", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                    description = "What the evening check set your wake-up alarm to, and why"
                 },
                 NotificationChannel(TRANSITIONS, "Transitions", NotificationManager.IMPORTANCE_HIGH).apply {
                     description = "Time to wrap up and move to the next activity"
@@ -274,6 +278,7 @@ object Notifications {
     const val BRIEF_ID = 4
     const val FOCUS_ID = 5
     const val COMMUTE_ID = 6
+    const val ALARM_PLAN_ID = 10
 
     private fun openApp(context: Context): PendingIntent = PendingIntent.getActivity(
         context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
@@ -453,6 +458,25 @@ object Notifications {
             .setAutoCancel(true)
             .build()
         runCatching { NotificationManagerCompat.from(context).notify(BRIEF_ID, n) }
+    }
+
+    fun alarmPlan(context: Context, title: String, text: String) {
+        if (!canPost(context)) return
+        val open = PendingIntent.getActivity(
+            context, 10,
+            Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_REQUEST, MainActivity.REQUEST_ALARM),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val n = NotificationCompat.Builder(context, Channels.ALARM_PLAN)
+            .ownGroup("alarm-plan")
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        runCatching { NotificationManagerCompat.from(context).notify(ALARM_PLAN_ID, n) }
     }
 
     fun transition(context: Context, t: Transition) {

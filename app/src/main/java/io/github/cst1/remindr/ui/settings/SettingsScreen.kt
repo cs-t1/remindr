@@ -210,6 +210,24 @@ fun SettingsScreen(onBack: () -> Unit) {
                             )
                         }) { Text("Allow full-screen alarms") }
                     }
+                    Toggle("Set tomorrow's alarm each evening", s.autoAlarm) { on -> set { it.copy(autoAlarm = on) } }
+                    if (s.autoAlarm) {
+                        Text(
+                            "First thing before noon, minus travel and getting ready. Hermes adjusts it when it's connected. An alarm you set yourself is never moved.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        val checks = listOf(20 * 60 + 30, 21 * 60 + 30, 22 * 60 + 30, 23 * 60 + 30)
+                        Text("Check at", style = MaterialTheme.typography.labelLarge)
+                        ChoiceRow(checks.map { "%d:%02d".format(it / 60, it % 60) }, checks.indexOf(s.autoAlarmMinute).coerceAtLeast(0), { i ->
+                            set { it.copy(autoAlarmMinute = checks[i]) }
+                        })
+                        val preps = listOf(30, 45, 60, 75, 90)
+                        Text("Getting ready takes (min)", style = MaterialTheme.typography.labelLarge)
+                        ChoiceRow(preps.map { "$it" }, preps.indexOf(s.prepMinutes).coerceAtLeast(0), { i ->
+                            set { it.copy(prepMinutes = preps[i]) }
+                        })
+                    }
                 }
                 Toggle("Energy check-in nudges (10, 14, 18 h)", s.checkInNudges) { on -> set { it.copy(checkInNudges = on) } }
             }

@@ -104,10 +104,31 @@ class ApiTest {
                 else -> 404 to "{}"
             }
         }
-        val text = HermesClient(base, "secret", "remindr-planning").digest(ctx)
+        val text = HermesClient(base, "secret", "remindr-planning").digest(ctx, waking = true)
         assertEquals("A calm Tuesday\n09:00 standup, leave by 08:35", text)
-        assertTrue("lock screen" in seen.first { it.second == "/v1/runs" }.third)
+        val asked = seen.first { it.second == "/v1/runs" }.third
+        assertTrue("Remindr morning brief" in asked && "lock screen" in asked && "trading world" in asked)
         assertEquals(1, seen.count { it.second.endsWith("/approval") })
+    }
+
+    @Test
+    fun wakeAsksForOneAlarmAndReadsItFromThePlanBlock() = runBlocking {
+        val reply = "The bus is slow on Wednesdays.\n\n```remindr-plan\n" +
+            """{"summary": "s", "items": [{"kind": "add_block", "refId": "", "title": "Break", "start": "2026-12-02T10:00", "end": "", "blockType": "break", "calendar": "", "reason": ""}, {"kind": "wake", "refId": "", "title": "Wake up", "start": "2026-12-02T07:05", "end": "", "blockType": "", "calendar": "", "reason": "bus takes 40 min"}]}""" +
+            "\n```"
+        handler = { method, path, _ ->
+            when {
+                method == "POST" && path == "/v1/runs" -> 202 to json(mapOf("run_id" to "run_1", "status" to "queued"))
+                path == "/v1/runs/run_1" -> 200 to json(mapOf("status" to "completed", "output" to reply))
+                else -> 404 to "{}"
+            }
+        }
+        val wake = HermesClient(base, "secret", "remindr-planning").wake(ctx, java.time.LocalDate.of(2026, 12, 2), "07:30 (Standup at 09:00)")!!
+        assertEquals(ProposalKind.WAKE, wake.kind)
+        assertEquals(LocalDateTime.of(2026, 12, 2, 7, 5), wake.start)
+        assertEquals("bus takes 40 min", wake.reason)
+        val asked = seen.first { it.second == "/v1/runs" }.third
+        assertTrue("2026-12-02" in asked && "07:30 (Standup at 09:00)" in asked)
     }
 
     @Test

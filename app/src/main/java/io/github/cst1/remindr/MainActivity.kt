@@ -101,6 +101,7 @@ class MainActivity : ComponentActivity() {
         const val REQUEST_ENERGY = "energy"
         const val REQUEST_FOCUS = "focus"
         const val REQUEST_AMNESTY = "amnesty"
+        const val REQUEST_ALARM = "alarm"
     }
 }
 

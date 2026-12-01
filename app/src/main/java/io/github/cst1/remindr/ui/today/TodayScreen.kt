@@ -79,6 +79,8 @@ fun TodayScreen(onOpenSettings: () -> Unit, onOpenPlan: () -> Unit, request: Pai
     var amnesty by remember { mutableStateOf(false) }
     var habits by remember { mutableStateOf(false) }
     var pickAlarm by remember { mutableStateOf(false) }
+    val planning by vm.planningAlarm.collectAsStateWithLifecycle()
+    val askingBrief by vm.askingBrief.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
     val adding = androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
@@ -92,6 +94,7 @@ fun TodayScreen(onOpenSettings: () -> Unit, onOpenPlan: () -> Unit, request: Pai
         when (request?.first) {
             io.github.cst1.remindr.MainActivity.REQUEST_ENERGY -> energySheet = true
             io.github.cst1.remindr.MainActivity.REQUEST_AMNESTY -> amnesty = true
+            io.github.cst1.remindr.MainActivity.REQUEST_ALARM -> pickAlarm = true
         }
     }
 
@@ -102,12 +105,12 @@ fun TodayScreen(onOpenSettings: () -> Unit, onOpenPlan: () -> Unit, request: Pai
             if (twoPane) {
                 Row(Modifier.fillMaxSize()) {
                     Bento(state, Modifier.weight(1f), columns = bentoColumns, onOpenSettings, onOpenPlan,
-                        { energySheet = true }, { sleepSheet = true }, { openItem = it }, vm::toggle, showToday = false, onAmnesty = { amnesty = true }, onTake = vm::take, onHabits = { habits = true }, onAlarm = { pickAlarm = true }, onAdd = { adding.value = !adding.value }, onNotes = onOpenNotes)
+                        { energySheet = true }, { sleepSheet = true }, { openItem = it }, vm::toggle, showToday = false, onAmnesty = { amnesty = true }, onTake = vm::take, onHabits = { habits = true }, onAlarm = { pickAlarm = true }, onAutoAlarm = vm::autoAlarm, planningAlarm = planning, onAskBrief = vm::askBrief, askingBrief = askingBrief, onAdd = { adding.value = !adding.value }, onNotes = onOpenNotes)
                     AgendaList(agendaVm, Modifier.weight(1f).padding(end = 16.dp), onOpen = { openItem = it })
                 }
             } else {
                 Bento(state, Modifier.fillMaxSize(), columns = 1, onOpenSettings, onOpenPlan,
-                    { energySheet = true }, { sleepSheet = true }, { openItem = it }, vm::toggle, showToday = true, onAmnesty = { amnesty = true }, onTake = vm::take, onHabits = { habits = true }, onAlarm = { pickAlarm = true }, onAdd = { adding.value = !adding.value }, onNotes = onOpenNotes)
+                    { energySheet = true }, { sleepSheet = true }, { openItem = it }, vm::toggle, showToday = true, onAmnesty = { amnesty = true }, onTake = vm::take, onHabits = { habits = true }, onAlarm = { pickAlarm = true }, onAutoAlarm = vm::autoAlarm, planningAlarm = planning, onAskBrief = vm::askBrief, askingBrief = askingBrief, onAdd = { adding.value = !adding.value }, onNotes = onOpenNotes)
             }
         }
     }
@@ -136,6 +139,10 @@ private fun Bento(
     onTake: (io.github.cst1.remindr.domain.Intake) -> Unit = {},
     onHabits: () -> Unit = {},
     onAlarm: () -> Unit = {},
+    onAutoAlarm: () -> Unit = {},
+    planningAlarm: Boolean = false,
+    onAskBrief: () -> Unit = {},
+    askingBrief: Boolean = false,
     onAdd: () -> Unit = {},
     onNotes: () -> Unit = {},
 ) {
@@ -150,6 +157,7 @@ private fun Bento(
         item(span = { full }) { Header(onOpenSettings, onAdd, onNotes) }
         s.focus?.let { f -> item(span = { full }) { FocusTile(f) } }
         item(span = { full }) { NextUpTile(s, onOpen) }
+        s.brief?.let { b -> item(span = { full }) { BriefTile(b, s.hermes, askingBrief, onAskBrief) } }
         item { EnergyTile(s, onEnergy) }
         item { SleepTile(s, onSleep) }
         val now = LocalDateTime.now()
@@ -166,7 +174,7 @@ private fun Bento(
                 SoftCard(item, onClick = { onOpen(item) }, onToggle = (item as? AgendaItem.Reminder)?.let { r -> { onToggle(r) } })
             }
         }
-        if (s.alarmsOn) item(span = { full }) { AlarmTile(s.alarm, onAlarm) }
+        if (s.alarmsOn) item(span = { full }) { AlarmTile(s.alarm, onAlarm, onAutoAlarm, planningAlarm) }
         if (s.stale > 0) item(span = { full }) {
             Tile(container = MaterialTheme.colorScheme.surfaceContainerHigh, onClick = onAmnesty) {
                 Text("${s.stale} stale to-do${if (s.stale == 1) "" else "s"}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
@@ -335,7 +343,31 @@ private fun AfterTile(next: AgendaItem.Event, onOpen: (AgendaItem) -> Unit) {
 }
 
 @Composable
-private fun AlarmTile(alarm: io.github.cst1.remindr.alarm.WakeAlarms.NextAlarm?, onChange: () -> Unit) {
+private fun BriefTile(brief: TodayBrief, hermes: Boolean, asking: Boolean, onAsk: () -> Unit) {
+    var folded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    Tile(container = MaterialTheme.colorScheme.surfaceContainerLowest, onClick = { folded = !folded }) {
+        Text(if (folded) "Morning brief · tap to open" else "Morning brief", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(brief.head, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 2.dp))
+        if (folded) return@Tile
+        brief.lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp)) }
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+            Text(
+                brief.fromHermesAt?.let { "From Hermes · ${it.format(timeFormat)}" } ?: "From this phone",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            if (hermes) {
+                androidx.compose.material3.TextButton(onClick = onAsk, enabled = !asking) {
+                    Text(if (asking) "Asking Hermes…" else if (brief.fromHermesAt == null) "✨ Ask Hermes" else "✨ Regenerate")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlarmTile(alarm: io.github.cst1.remindr.alarm.WakeAlarms.NextAlarm?, onChange: () -> Unit, onAuto: () -> Unit, planning: Boolean) {
     Tile(container = MaterialTheme.colorScheme.surfaceContainerLowest) {
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Text("⏰", style = MaterialTheme.typography.headlineSmall)
@@ -356,6 +388,12 @@ private fun AlarmTile(alarm: io.github.cst1.remindr.alarm.WakeAlarms.NextAlarm?,
                 }
             }
             androidx.compose.material3.FilledTonalButton(onClick = onChange) { Text(if (alarm == null) "Set alarm" else "Change") }
+        }
+        alarm?.note?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+        }
+        androidx.compose.material3.TextButton(onClick = onAuto, enabled = !planning) {
+            Text(if (planning) "Working out tomorrow's alarm…" else "✨ Set tomorrow's alarm for me")
         }
     }
 }

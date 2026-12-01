@@ -32,10 +32,10 @@ class DayDigestTest {
     }
 
     @Test
-    fun keepsAtMostSixLines() {
-        val d = DayDigest.parse((0..9).joinToString("\n") { "line $it" })!!
+    fun keepsAtMostEightLines() {
+        val d = DayDigest.parse((0..11).joinToString("\n") { "line $it" })!!
         assertEquals("line 0", d.head)
-        assertEquals((1..6).map { "line $it" }, d.lines)
+        assertEquals((1..8).map { "line $it" }, d.lines)
     }
 
     @Test

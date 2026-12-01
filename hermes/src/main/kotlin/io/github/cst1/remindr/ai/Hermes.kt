@@ -8,7 +8,9 @@ import io.github.cst1.remindr.domain.DayAdvice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.Duration
+import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 data class HermesReply(val text: String, val proposals: List<Proposal>)
@@ -34,13 +36,32 @@ class HermesClient(baseUrl: String, apiKey: String, private val conversation: St
         return HermesReply(prose, PlanRules.validate(DayAdvice("", proposals), ctx).proposals)
     }
 
-    suspend fun digest(ctx: PlanContext): String {
+    suspend fun digest(ctx: PlanContext, waking: Boolean): String {
+        val ask = listOf(if (waking) BRIEF_WAKING else BRIEF_NOW, "My phone's time zone is ${ZoneId.systemDefault().id}.", BRIEF).joinToString("\n")
         val text = try {
-            runs.run(input(DIGEST, ctx), INSTRUCTIONS, {}, {}, unattended = true)
+            runs.run(input(ask, ctx), INSTRUCTIONS, {}, {}, unattended = true)
         } catch (e: RunsUnsupported) {
-            return send(DIGEST, ctx).text
+            return send(ask, ctx).text
         }
         return extract(text).first
+    }
+
+    suspend fun wake(ctx: PlanContext, day: LocalDate, ruleOfThumb: String?): Proposal? {
+        val ask = buildString {
+            appendLine("Pick my wake-up alarm for the morning of $day.")
+            if (ruleOfThumb != null) {
+                appendLine("My rule of thumb says $ruleOfThumb. Adjust it when you know better: real travel time from your tools, how I've been sleeping, what that morning asks of me.")
+            } else {
+                appendLine("Nothing is planned before noon that day, so my rule of thumb sets no alarm. Propose one only when my to-dos, habits or sleep make a set wake-up time worth it.")
+            }
+            append("Reply with one short sentence, then a remindr-plan block holding a single wake item for that morning with a short reason, or no block when I need no alarm. Propose nothing else and change nothing yourself.")
+        }
+        val proposals = try {
+            extract(runs.run(input(ask, ctx), INSTRUCTIONS, {}, {}, unattended = true)).second
+        } catch (e: RunsUnsupported) {
+            send(ask, ctx).proposals
+        }
+        return proposals.firstOrNull { it.kind == ProposalKind.WAKE && it.start != null }
     }
 
     data class Leg(val id: Long, val from: String, val to: String, val arriveBy: LocalDateTime)
@@ -146,10 +167,16 @@ class HermesClient(baseUrl: String, apiKey: String, private val conversation: St
         private val TASKS = Regex("```remindr-tasks\\s*(\\{.*?\\})\\s*```", RegexOption.DOT_MATCHES_ALL)
         private val BLOCK = Regex("```remindr-plan\\s*(\\{.*?\\})\\s*```", RegexOption.DOT_MATCHES_ALL)
 
-        val DIGEST = """
-            My wake-up alarm is about to ring. Write today's digest for my lock screen, short enough to read half asleep.
-            First line: a headline of at most six words. Then at most five lines, each under 70 characters: my first commitment and when I have to leave for it, what today really asks of me, the one to-do that matters most, anything unusual, and one kind nudge that fits how I slept.
-            Start a line with its time when it has one. Plain text only: no markdown, no bullets, no questions, no plan block. Don't change anything.
+        const val BRIEF_WAKING = "Write my Remindr morning brief. My wake-up alarm is about to ring and the brief shows on my lock screen."
+        const val BRIEF_NOW = "Write my Remindr morning brief again. I asked for a fresh one from the app."
+        val BRIEF = """
+            Keep it brief. Cover these, in this order, and leave a part out when you have nothing real for it:
+            - the weather today where I am right now (use what you know of where I am, else my home from the context)
+            - anything special in my day: what stands out from my routine, deadlines, things I must not miss
+            - anything interesting from the trading world yesterday
+            - a few news headlines
+            Look these up with your tools. Never invent weather, market moves or news.
+            Format for the app: the first line is a headline of at most six words, then at most eight lines, each under 90 characters, one fact per line. Plain text only: no markdown, no bullets, no questions, no plan block. Don't change anything in my calendar or to-dos.
         """.trimIndent()
 
         val INSTRUCTIONS = """

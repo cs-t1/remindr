@@ -42,7 +42,11 @@ data class TodayState(
     val alarm: io.github.cst1.remindr.alarm.WakeAlarms.NextAlarm? = null,
     val alarmsOn: Boolean = true,
     val warnings: List<String> = emptyList(),
+    val brief: TodayBrief? = null,
+    val hermes: Boolean = false,
 )
+
+data class TodayBrief(val head: String, val lines: List<String>, val fromHermesAt: java.time.LocalTime?)
 
 class TodayViewModel(private val c: AppContainer) : ViewModel() {
     private val pokes = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
@@ -60,6 +64,30 @@ class TodayViewModel(private val c: AppContainer) : ViewModel() {
 
     fun refresh() {
         pokes.tryEmit(Unit)
+    }
+
+    val planningAlarm = c.wake.planningAlarm
+    val askingBrief = c.wake.asking
+
+    fun askBrief() {
+        viewModelScope.launch {
+            if (c.wake.fetchDigest(waking = false) == null) messages.tryEmit("Hermes didn't answer, so this is the on-device brief")
+            refresh()
+        }
+    }
+
+    private suspend fun brief(): TodayBrief = c.wake.todaysDigest()?.let {
+        TodayBrief(it.digest.head, it.digest.lines, java.time.Instant.ofEpochMilli(it.at).atZone(java.time.ZoneId.systemDefault()).toLocalTime())
+    } ?: c.morningBrief().let { (head, body) ->
+        TodayBrief(head, body.lines().filter { it != "Tap to plan your day" && !it.startsWith("Heads-up:") }, null)
+    }
+
+    fun autoAlarm() {
+        viewModelScope.launch {
+            val result = c.wake.planTomorrow()
+            messages.tryEmit("${result.title}: ${result.text}")
+            refresh()
+        }
     }
 
     fun setAlarm(at: LocalDateTime) {
@@ -115,6 +143,8 @@ class TodayViewModel(private val c: AppContainer) : ViewModel() {
             habits = c.habitProgress(),
             alarm = c.wake.next(),
             alarmsOn = settings.wakeAlarms,
+            brief = brief(),
+            hermes = c.smart.hermesReady(settings),
             intakes = c.db.intakes().since(now.toLocalDate().atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli())
                 .groupBy { runCatching { io.github.cst1.remindr.domain.Intake.valueOf(it.kind) }.getOrNull() }
                 .filterKeys { it != null }.mapKeys { it.key!! }.mapValues { (_, v) -> v.sumOf { it.count } },

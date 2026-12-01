@@ -4,7 +4,7 @@ data class DayDigest(val head: String, val lines: List<String>) {
     val body: String get() = lines.joinToString("\n")
 
     companion object {
-        const val MAX_LINES = 6
+        const val MAX_LINES = 8
 
         private val fence = Regex("```.*?(```|$)", RegexOption.DOT_MATCHES_ALL)
         private val marker = Regex("""^(#+\s+|[-*•–]\s+|\d+[.)]\s+)""")
