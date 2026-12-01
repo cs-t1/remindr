@@ -388,7 +388,6 @@ private fun NextTile(item: WidgetItem, today: LocalDate) {
 private fun WeekStrip(data: WidgetData) {
     Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         NavButton("‹", -7)
-        Spacer(GlanceModifier.width(2.dp))
         (0 until 7).forEach { i ->
             val day = data.weekStart.plusDays(i.toLong())
             val selected = day == data.selected
@@ -427,7 +426,6 @@ private fun WeekStrip(data: WidgetData) {
                 )
             }
         }
-        Spacer(GlanceModifier.width(2.dp))
         NavButton("›", 7)
     }
 }
