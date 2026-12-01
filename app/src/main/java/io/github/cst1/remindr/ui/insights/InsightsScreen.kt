@@ -215,7 +215,7 @@ fun InsightsScreen() {
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Insights", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Medium)
+                Text("Insights", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
                 ChoiceRow(RANGES.map { "$it wk" }, RANGES.indexOf(s.weeks), { vm.setWeeks(RANGES[it]) })
                 if (s.calendars.size > 1) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -244,7 +244,7 @@ fun InsightsScreen() {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Tile {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("When you're booked", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+                    Text("When you're booked", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 }
                 Spacer(Modifier.height(8.dp))
                 Heatmap(st, s.heat)
@@ -268,7 +268,7 @@ fun InsightsScreen() {
 
         item(span = { GridItemSpan(maxLineSpan) }) {
             Tile {
-                Text("What you spend time on", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+                Text("What you spend time on", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(8.dp))
                 ChoiceRow(Metric.entries.map { it.label }, s.metric.ordinal, { vm.setMetric(Metric.entries[it]) })
                 Spacer(Modifier.height(8.dp))
@@ -282,7 +282,7 @@ fun InsightsScreen() {
         s.reality?.takeIf { it.sessions > 0 || it.onTimeRate != null }?.let { r ->
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Tile(container = MaterialTheme.colorScheme.primaryContainer, content = MaterialTheme.colorScheme.onPrimaryContainer) {
-                    Text("Plan vs reality", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+                    Text("Plan vs reality", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(6.dp))
                     if (r.sessions >= 3) {
                         Text(
@@ -305,7 +305,7 @@ fun InsightsScreen() {
             Tile(container = MaterialTheme.colorScheme.secondaryContainer, content = MaterialTheme.colorScheme.onSecondaryContainer) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.AutoAwesome, null)
-                    Text("  What stands out", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+                    Text("  What stands out", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     if (s.aiBusy) LoadingIndicator(Modifier.size(32.dp))
                     else FilledTonalButton(onClick = vm::analyse, enabled = s.aiAvailable) { Text("Analyse") }
                 }
@@ -343,7 +343,7 @@ private fun Dot(color: Color, size: Int = 10) {
 private fun Stat(label: String, value: String, tint: Pair<Color, Color>) {
     Tile(container = tint.first, content = tint.second) {
         Text(label, style = MaterialTheme.typography.labelMedium)
-        Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
@@ -358,7 +358,7 @@ private fun CalendarSharesTile(shares: List<Advisor.CalendarShare>, metric: Metr
     }
     val total = shares.sumOf(value).coerceAtLeast(0.01)
     Tile {
-        Text("By calendar", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+        Text("By calendar", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth().height(18.dp).clip(RoundedCornerShape(9.dp))) {
             shares.forEach { sh ->
@@ -395,7 +395,7 @@ private fun energyBarColor(e: Energy): Color = when (e) {
 private fun EnergyMixTile(load: Map<Energy, Double>) {
     val total = load.values.sum().coerceAtLeast(0.01)
     Tile {
-        Text("Energy mix of tagged time", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+        Text("Energy mix of tagged time", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth().height(22.dp).clip(RoundedCornerShape(11.dp))) {
             Energy.entries.forEach { e ->

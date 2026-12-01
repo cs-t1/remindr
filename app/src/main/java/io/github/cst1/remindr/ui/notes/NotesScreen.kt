@@ -89,7 +89,7 @@ fun NotesScreen() {
                     },
                 ) { padding ->
                     Column(Modifier.fillMaxSize().padding(padding)) {
-                        Text("Notes", Modifier.padding(start = 20.dp, top = 16.dp), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Medium)
+                        Text("Notes", Modifier.padding(start = 20.dp, top = 16.dp), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
                         TextField(
                             value = q,
                             onValueChange = { query.value = it },
@@ -140,7 +140,7 @@ private fun NoteCard(n: NoteEntity, selected: Boolean, onClick: () -> Unit) {
     ) {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(n.title.ifBlank { "Untitled" }, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(n.title.ifBlank { "Untitled" }, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (n.pinned) Icon(Icons.Rounded.PushPin, null, Modifier.padding(start = 4.dp), tint = MaterialTheme.colorScheme.primary)
             }
             if (n.body.isNotBlank()) Text(n.body, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)

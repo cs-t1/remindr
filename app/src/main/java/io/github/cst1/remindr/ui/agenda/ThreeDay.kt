@@ -367,7 +367,7 @@ private fun DayColumn(
                     Column(Modifier.weight(1f)) {
                         Text(
                             (if (p.item is AgendaItem.Reminder) "○ " else "") + p.item.title,
-                            color = fg, style = if (tall) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium,
+                            color = fg, style = if (tall) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
                             maxLines = if (height > hourHeight * 1.5f) 2 else 1, overflow = TextOverflow.Ellipsis,
                             textDecoration = if (declined) androidx.compose.ui.text.style.TextDecoration.LineThrough else null,
                         )
@@ -385,7 +385,7 @@ private fun DayColumn(
                         Text(
                             "Join",
                             modifier = Modifier.padding(start = 6.dp).clip(CircleShape).background(fg).clickable { context.openLink(meet) }.padding(horizontal = 12.dp, vertical = if (tall) 3.dp else 1.dp),
-                            color = bg, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium,
+                            color = bg, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
                         )
                     }
                 }
@@ -397,7 +397,7 @@ private fun DayColumn(
             ) {
                 Text(
                     (if (p.item is AgendaItem.Reminder) "○ " else "") + p.item.title,
-                    color = fg, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium,
+                    color = fg, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
                     maxLines = if (height > hourHeight) 3 else 1, overflow = TextOverflow.Ellipsis,
                 )
                 if (height >= hourHeight * 0.75f) {
@@ -434,7 +434,7 @@ private fun DayColumn(
                         .clickable { onMore(day.date) }.padding(horizontal = 6.dp, vertical = 1.dp),
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                     style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                 )
             }

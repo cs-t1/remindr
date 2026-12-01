@@ -96,7 +96,7 @@ fun FocusScreen(onMinimize: () -> Unit) {
             val left = total - elapsed
             val over = left < 0
             Spacer(Modifier.weight(0.3f))
-            Text(s.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
+            Text(s.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
             Spacer(Modifier.height(24.dp))
             val ring = if (LocalDense.current.dense) 160.dp else 240.dp
             Box(contentAlignment = Alignment.Center) {
@@ -106,7 +106,7 @@ fun FocusScreen(onMinimize: () -> Unit) {
                     color = if (over) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
                 )
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(clock(kotlin.math.abs(left)), fontSize = if (LocalDense.current.dense) 34.sp else 48.sp, fontWeight = FontWeight.Medium)
+                    Text(clock(kotlin.math.abs(left)), fontSize = if (LocalDense.current.dense) 34.sp else 48.sp, fontWeight = FontWeight.SemiBold)
                     Text(if (over) "over" else "left", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }

@@ -1,11 +1,17 @@
 package io.github.cst1.remindr.ui.theme
 
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import io.github.cst1.remindr.container
+import kotlinx.coroutines.flow.map
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -13,58 +19,111 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import io.github.cst1.remindr.domain.Energy
 
 private val Light = lightColorScheme(
-    primary = Color(0xFF5B4FC4),
+    primary = Color(0xFF5A3FF0),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFE6E1FF),
-    onPrimaryContainer = Color(0xFF1C1563),
-    secondaryContainer = Color(0xFFE4F3EE),
-    onSecondaryContainer = Color(0xFF0B4A3A),
-    tertiaryContainer = Color(0xFFFFE9CC),
-    onTertiaryContainer = Color(0xFF5A3500),
-    background = Color(0xFFF7F6F3),
-    surface = Color(0xFFF7F6F3),
+    primaryContainer = Color(0xFFE2DBFF),
+    onPrimaryContainer = Color(0xFF1A0B66),
+    secondary = Color(0xFFE8552F),
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFFFDBCF),
+    onSecondaryContainer = Color(0xFF5A1A06),
+    tertiary = Color(0xFF008F7A),
+    onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFC5F3E6),
+    onTertiaryContainer = Color(0xFF00382F),
+    background = Color(0xFFFBF7F1),
+    onBackground = Color(0xFF1B1A1F),
+    surface = Color(0xFFFBF7F1),
+    onSurface = Color(0xFF1B1A1F),
+    surfaceVariant = Color(0xFFECE6DD),
+    onSurfaceVariant = Color(0xFF55505C),
+    outline = Color(0xFF8A8491),
+    outlineVariant = Color(0xFFD9D2C8),
     surfaceContainerLowest = Color.White,
-    surfaceContainerLow = Color(0xFFF2F1EE),
-    surfaceContainer = Color(0xFFEDECE8),
-    surfaceContainerHigh = Color(0xFFE7E6E2),
+    surfaceContainerLow = Color(0xFFF6F1EA),
+    surfaceContainer = Color(0xFFF0EBE3),
+    surfaceContainerHigh = Color(0xFFEAE4DC),
+    surfaceContainerHighest = Color(0xFFE4DED5),
+    inverseSurface = Color(0xFF26232B),
+    inverseOnSurface = Color(0xFFF6F1EA),
 )
 
 private val Dark = darkColorScheme(
-    primary = Color(0xFFC7BFFF),
-    onPrimary = Color(0xFF2B2377),
-    primaryContainer = Color(0xFF423A9E),
-    onPrimaryContainer = Color(0xFFE6E1FF),
-    secondaryContainer = Color(0xFF15463A),
-    onSecondaryContainer = Color(0xFFBDEBDC),
-    tertiaryContainer = Color(0xFF5A3A0C),
-    onTertiaryContainer = Color(0xFFFFDDB0),
-    background = Color(0xFF131316),
-    surface = Color(0xFF131316),
-    surfaceContainerLowest = Color(0xFF0E0E11),
-    surfaceContainerLow = Color(0xFF1B1B1F),
-    surfaceContainer = Color(0xFF1F1F23),
-    surfaceContainerHigh = Color(0xFF29292E),
+    primary = Color(0xFFBBAAFF),
+    onPrimary = Color(0xFF2A1690),
+    primaryContainer = Color(0xFF4530C9),
+    onPrimaryContainer = Color(0xFFE7E0FF),
+    secondary = Color(0xFFFFB59E),
+    onSecondary = Color(0xFF5F1602),
+    secondaryContainer = Color(0xFF86290D),
+    onSecondaryContainer = Color(0xFFFFDBCF),
+    tertiary = Color(0xFF62DBC2),
+    onTertiary = Color(0xFF00382E),
+    tertiaryContainer = Color(0xFF005143),
+    onTertiaryContainer = Color(0xFFC5F3E6),
+    background = Color(0xFF121115),
+    onBackground = Color(0xFFE9E4EC),
+    surface = Color(0xFF121115),
+    onSurface = Color(0xFFE9E4EC),
+    surfaceVariant = Color(0xFF2E2B33),
+    onSurfaceVariant = Color(0xFFC9C3CF),
+    outline = Color(0xFF938D99),
+    outlineVariant = Color(0xFF3A3640),
+    surfaceContainerLowest = Color(0xFF1C1A21),
+    surfaceContainerLow = Color(0xFF1A191E),
+    surfaceContainer = Color(0xFF1F1D24),
+    surfaceContainerHigh = Color(0xFF29272F),
+    surfaceContainerHighest = Color(0xFF34313A),
+    inverseSurface = Color(0xFFE9E4EC),
+    inverseOnSurface = Color(0xFF2F2C35),
 )
 
 val RemindrShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(32.dp),
+    extraSmall = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(20.dp),
+    large = RoundedCornerShape(28.dp),
+    extraLarge = RoundedCornerShape(36.dp),
+)
+
+private fun TextStyle.set(weight: FontWeight, tracking: Double = 0.0) =
+    copy(fontWeight = weight, letterSpacing = tracking.em, fontFeatureSettings = "tnum")
+
+private val base = Typography()
+
+val RemindrTypography = Typography(
+    displayLarge = base.displayLarge.set(FontWeight.Medium, -0.03),
+    displayMedium = base.displayMedium.set(FontWeight.Medium, -0.025),
+    displaySmall = base.displaySmall.set(FontWeight.SemiBold, -0.02),
+    headlineLarge = base.headlineLarge.set(FontWeight.SemiBold, -0.02),
+    headlineMedium = base.headlineMedium.set(FontWeight.SemiBold, -0.015),
+    headlineSmall = base.headlineSmall.set(FontWeight.SemiBold, -0.01),
+    titleLarge = base.titleLarge.set(FontWeight.SemiBold, -0.01),
+    titleMedium = base.titleMedium.set(FontWeight.SemiBold),
+    titleSmall = base.titleSmall.set(FontWeight.SemiBold),
+    bodyLarge = base.bodyLarge.copy(fontFeatureSettings = "tnum"),
+    bodyMedium = base.bodyMedium.copy(fontFeatureSettings = "tnum"),
+    bodySmall = base.bodySmall.copy(fontFeatureSettings = "tnum"),
+    labelLarge = base.labelLarge.set(FontWeight.SemiBold),
+    labelMedium = base.labelMedium.set(FontWeight.SemiBold),
+    labelSmall = base.labelSmall.set(FontWeight.SemiBold, 0.02),
 )
 
 @Composable
 fun RemindrTheme(content: @Composable () -> Unit) {
     val dark = isSystemInDarkTheme()
     val context = LocalContext.current
+    val wallpaper by remember { context.container.settings.settings.map { it.wallpaperColors } }.collectAsState(initial = false)
     val scheme = when {
-        Build.VERSION.SDK_INT >= 31 && dark -> dynamicDarkColorScheme(context)
-        Build.VERSION.SDK_INT >= 31 -> dynamicLightColorScheme(context)
+        wallpaper && Build.VERSION.SDK_INT >= 31 && dark -> dynamicDarkColorScheme(context)
+        wallpaper && Build.VERSION.SDK_INT >= 31 -> dynamicLightColorScheme(context)
         dark -> Dark
         else -> Light
     }
@@ -72,6 +131,7 @@ fun RemindrTheme(content: @Composable () -> Unit) {
         colorScheme = scheme,
         motionScheme = MotionScheme.expressive(),
         shapes = RemindrShapes,
+        typography = RemindrTypography,
         content = content,
     )
 }
@@ -82,9 +142,9 @@ data class Tint(val container: Color, val content: Color)
 fun energyTint(energy: Energy?): Tint {
     val dark = isSystemInDarkTheme()
     return when (energy) {
-        Energy.HIGH -> if (dark) Tint(Color(0xFF4A3A10), Color(0xFFFFE08A)) else Tint(Color(0xFFFFF0C2), Color(0xFF6B4D00))
-        Energy.MEDIUM -> if (dark) Tint(Color(0xFF173A4A), Color(0xFFB8E3F5)) else Tint(Color(0xFFDDF1FA), Color(0xFF0B4560))
-        Energy.LOW -> if (dark) Tint(Color(0xFF2E2E36), Color(0xFFD3D3E0)) else Tint(Color(0xFFEDEDF3), Color(0xFF3F3F4F))
+        Energy.HIGH -> if (dark) Tint(Color(0xFF574410), Color(0xFFFFE08A)) else Tint(Color(0xFFFFE594), Color(0xFF5A4000))
+        Energy.MEDIUM -> if (dark) Tint(Color(0xFF1D3F66), Color(0xFFCFE4FF)) else Tint(Color(0xFFC6E2FF), Color(0xFF0F3B6E))
+        Energy.LOW -> if (dark) Tint(Color(0xFF37307A), Color(0xFFDCD6FF)) else Tint(Color(0xFFDCD4FF), Color(0xFF2B1F85))
         null -> if (dark) Tint(Color(0xFF26262B), Color(0xFFE4E4E8)) else Tint(Color(0xFFEFEEEA), Color(0xFF2A2A2E))
     }
 }

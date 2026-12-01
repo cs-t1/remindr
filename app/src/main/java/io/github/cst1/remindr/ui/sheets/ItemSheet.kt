@@ -269,7 +269,7 @@ private fun EventDetail(item: AgendaItem.Event, onDone: () -> Unit) {
     }
 
     Row(verticalAlignment = androidx.compose.ui.Alignment.Top) {
-        Text(e.title, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Medium)
+        Text(e.title, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
         item.meet?.let { link ->
             androidx.compose.foundation.layout.Spacer(Modifier.width(12.dp))
             io.github.cst1.remindr.ui.common.JoinButton(link, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary)

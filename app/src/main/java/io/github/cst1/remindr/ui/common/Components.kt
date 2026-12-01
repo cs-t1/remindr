@@ -1,5 +1,13 @@
 package io.github.cst1.remindr.ui.common
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -78,17 +86,34 @@ fun Tile(
     container: Color = MaterialTheme.colorScheme.surfaceContainerLowest,
     content: Color = MaterialTheme.colorScheme.onSurface,
     onClick: (() -> Unit)? = null,
+    brush: androidx.compose.ui.graphics.Brush? = null,
+    decor: (@Composable androidx.compose.foundation.layout.BoxScope.() -> Unit)? = null,
     body: @Composable ColumnScope.() -> Unit,
 ) {
+    val source = remember { MutableInteractionSource() }
     Surface(
-        modifier = modifier,
+        modifier = modifier.pressScale(source),
         shape = MaterialTheme.shapes.large,
-        color = container,
+        color = if (brush != null) Color.Transparent else container,
         contentColor = content,
         onClick = onClick ?: {},
         enabled = onClick != null,
+        interactionSource = source,
     ) {
-        Column(Modifier.padding(LocalDense.current.tilePadding), content = body)
+        Box(if (brush != null) Modifier.background(brush) else Modifier, propagateMinConstraints = true) {
+            decor?.let { Box(Modifier.matchParentSize()) { it() } }
+            Column(Modifier.padding(LocalDense.current.tilePadding), content = body)
+        }
+    }
+}
+
+@Composable
+fun Modifier.pressScale(source: InteractionSource): Modifier {
+    val pressed by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.97f else 1f, spring(dampingRatio = 0.5f, stiffness = 500f), label = "press")
+    return graphicsLayer {
+        scaleX = scale
+        scaleY = scale
     }
 }
 
@@ -179,7 +204,7 @@ fun IntakeButtons(counts: Map<io.github.cst1.remindr.domain.Intake, Int>, onTake
                             io.github.cst1.remindr.domain.Intake.XR -> "XR pill"
                         },
                         style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.SemiBold,
                     )
                     val n = counts[kind] ?: 0
                     Text(if (n == 0) "+1" else "×$n today", style = MaterialTheme.typography.labelSmall)
@@ -207,7 +232,7 @@ fun SoftCard(item: AgendaItem, onClick: () -> Unit, onToggle: (() -> Unit)? = nu
                         Text(
                             item.title,
                             style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             textDecoration = if (declined) androidx.compose.ui.text.style.TextDecoration.LineThrough else null,
@@ -274,7 +299,7 @@ fun ScreenHeader(title: String, subtitle: String? = null, modifier: Modifier = M
             Text(
                 title,
                 style = if (LocalDense.current.dense) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
             )
             if (subtitle != null && !LocalDense.current.dense) {
                 Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -287,11 +312,9 @@ fun ScreenHeader(title: String, subtitle: String? = null, modifier: Modifier = M
 @Composable
 fun TileHeader(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, tint: PillTint) {
     Row(Modifier.padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(36.dp).clip(CircleShape).background(tint.container()), contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = null, tint = tint.content(), modifier = Modifier.size(20.dp))
-        }
+        ShapeBadge(icon, tint, Blob.entries[Math.floorMod(title.hashCode(), Blob.entries.size)])
         Spacer(Modifier.width(12.dp))
-        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -306,7 +329,7 @@ fun StatTile(value: String, label: String, tint: PillTint, selected: Boolean, on
         border = if (selected) androidx.compose.foundation.BorderStroke(2.dp, tint.content()) else null,
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-            Text(value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Medium)
+            Text(value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
             Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }

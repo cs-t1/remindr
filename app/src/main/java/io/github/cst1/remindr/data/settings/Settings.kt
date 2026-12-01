@@ -50,6 +50,7 @@ data class AppSettings(
     val autoAlarm: Boolean = true,
     val autoAlarmMinute: Int = 21 * 60 + 30,
     val prepMinutes: Int = 60,
+    val wallpaperColors: Boolean = false,
     val intakeCalendarId: Long? = null,
     val hermesUrl: String = "",
     val hermesConversation: String = "remindr-planning",
@@ -79,6 +80,7 @@ class SettingsStore(private val context: Context) {
         val autoAlarm = booleanPreferencesKey("auto_alarm")
         val autoAlarmMinute = intPreferencesKey("auto_alarm_minute")
         val prepMinutes = intPreferencesKey("prep_minutes")
+        val wallpaperColors = booleanPreferencesKey("wallpaper_colors")
         val intakeCalendar = longPreferencesKey("intake_calendar")
         val hermesUrl = stringPreferencesKey("hermes_url")
         val hermesConversation = stringPreferencesKey("hermes_conversation")
@@ -113,6 +115,7 @@ class SettingsStore(private val context: Context) {
         autoAlarm = p[Keys.autoAlarm] ?: true,
         autoAlarmMinute = p[Keys.autoAlarmMinute] ?: (21 * 60 + 30),
         prepMinutes = p[Keys.prepMinutes] ?: 60,
+        wallpaperColors = p[Keys.wallpaperColors] ?: false,
         intakeCalendarId = p[Keys.intakeCalendar],
         hermesUrl = p[Keys.hermesUrl].orEmpty(),
         hermesConversation = p[Keys.hermesConversation] ?: "remindr-planning",
@@ -144,6 +147,7 @@ class SettingsStore(private val context: Context) {
             p[Keys.autoAlarm] = s.autoAlarm
             p[Keys.autoAlarmMinute] = s.autoAlarmMinute
             p[Keys.prepMinutes] = s.prepMinutes
+            p[Keys.wallpaperColors] = s.wallpaperColors
             s.intakeCalendarId?.let { p[Keys.intakeCalendar] = it } ?: p.remove(Keys.intakeCalendar)
             p[Keys.hermesUrl] = s.hermesUrl
             p[Keys.hermesConversation] = s.hermesConversation

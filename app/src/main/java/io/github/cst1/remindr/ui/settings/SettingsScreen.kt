@@ -1,5 +1,6 @@
 package io.github.cst1.remindr.ui.settings
 
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.TextFields
@@ -77,7 +78,7 @@ fun SettingsScreen(onBack: () -> Unit) {
 
     Scaffold(topBar = {
         TopAppBar(
-            title = { Text("Settings", fontWeight = FontWeight.Medium) },
+            title = { Text("Settings", fontWeight = FontWeight.SemiBold) },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
         )
     }) { padding ->
@@ -230,6 +231,15 @@ fun SettingsScreen(onBack: () -> Unit) {
                     }
                 }
                 Toggle("Energy check-in nudges (10, 14, 18 h)", s.checkInNudges) { on -> set { it.copy(checkInNudges = on) } }
+            }
+            Tile {
+                io.github.cst1.remindr.ui.common.TileHeader("Look", androidx.compose.material.icons.Icons.Rounded.Palette, io.github.cst1.remindr.ui.common.PillTint.ROSE)
+                Toggle("Match my wallpaper colours", s.wallpaperColors) { on -> set { it.copy(wallpaperColors = on) } }
+                Text(
+                    "Off uses remindr's own palette. On follows your phone's Material You colours.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             Tile {
                 io.github.cst1.remindr.ui.common.TileHeader("Home-screen widget", androidx.compose.material.icons.Icons.Rounded.Widgets, io.github.cst1.remindr.ui.common.PillTint.ROSE)

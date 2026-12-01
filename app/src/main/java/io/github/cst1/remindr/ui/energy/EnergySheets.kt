@@ -70,7 +70,7 @@ fun EnergySheet(onDismiss: () -> Unit) {
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("How's your energy right now?", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium)
+            Text("How's your energy right now?", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             EnergyPicker(if (logged) current else null, { e ->
                 e ?: return@EnergyPicker
                 current = e
@@ -167,7 +167,7 @@ fun SleepSheet(onDismiss: () -> Unit) {
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Sleep", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium)
+            Text("Sleep", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             if (nights.isEmpty()) Text("No nights logged yet.", style = MaterialTheme.typography.bodyMedium)
             nights.forEach { n ->
                 Row(Modifier.fillMaxWidth()) {

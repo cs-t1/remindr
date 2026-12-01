@@ -84,7 +84,7 @@ fun PlanScreen(onOpenSettings: () -> Unit = {}, quick: Pair<String, Long>? = nul
             if (!s.ready) {
                 item(key = "connect") {
                     io.github.cst1.remindr.ui.common.Tile(container = PillTint.LAVENDER.container(), content = PillTint.LAVENDER.content()) {
-                        Text("Connect Hermes to plan", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium)
+                        Text("Connect Hermes to plan", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.size(4.dp))
                         Text("Each button sends Hermes your calendar, to-dos, energy and sleep, and comes back with changes you can apply.", style = MaterialTheme.typography.bodyMedium)
                         Spacer(Modifier.size(10.dp))
@@ -106,7 +106,7 @@ fun PlanScreen(onOpenSettings: () -> Unit = {}, quick: Pair<String, Long>? = nul
             items(s.results, key = { it.id }) { r -> ResultCard(r, onApply = { vm.apply(r.id, it) }, onApplyAll = { vm.applyAll(r.id) }, onDismiss = { vm.dismiss(r.id) }) }
             item(key = "quick") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Quick schedules", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                    Text("Quick schedules", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     val horizons = listOf(PlanHorizon.TODAY, PlanHorizon.WEEK, PlanHorizon.MONTH)
                     io.github.cst1.remindr.ui.common.ChoiceRow(horizons.map { it.label }, horizons.indexOf(horizon).coerceAtLeast(0), { horizon = horizons[it] })
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -121,7 +121,7 @@ fun PlanScreen(onOpenSettings: () -> Unit = {}, quick: Pair<String, Long>? = nul
             }
             item(key = "shape") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Shape the day", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                    Text("Shape the day", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         val on = s.ready && !s.busy
                         Pill("Organize today", null, on, "☀️", PillTint.BUTTER) { vm.run(PlanRequest.Organize(PlanHorizon.TODAY)) }
@@ -199,7 +199,7 @@ private fun ResultCard(r: PlanResult, onApply: (Int) -> Unit, onApplyAll: () -> 
     Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(r.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                Text(r.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 if (r.proposals.indices.count { it !in r.applied } > 1) TextButton(onClick = onApplyAll) { Text("Apply all") }
                 androidx.compose.material3.IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, "Dismiss") }
             }
@@ -254,7 +254,7 @@ private fun ProposalCard(p: Proposal, applied: Boolean, onApply: () -> Unit) {
                     ProposalKind.BEDTIME -> "Bedtime"
                     ProposalKind.WAKE -> "Wake-up alarm"
                 }
-                Text("$verb · ${p.title}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+                Text("$verb · ${p.title}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 p.start?.let {
                     Text(
                         if (p.kind == ProposalKind.BEDTIME || p.kind == ProposalKind.WAKE) describe(it, null, false) else describe(it, p.end, false),

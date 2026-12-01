@@ -116,7 +116,7 @@ fun HabitsSheet(onDismiss: () -> Unit) {
             Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp).navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("Habits this week", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium)
+            Text("Habits this week", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Text(
                 "Say how often, not when. remindr finds the slots each week, one a day at most, where your energy fits.",
                 style = MaterialTheme.typography.bodySmall,
@@ -126,7 +126,7 @@ fun HabitsSheet(onDismiss: () -> Unit) {
                 Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(p.habit.title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+                            Text(p.habit.title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             Text("${p.done}/${p.habit.perWeek}" + if (p.planned > 0) " · ${p.planned} planned" else "", style = MaterialTheme.typography.labelLarge)
                         }
                         LinearProgressIndicator(

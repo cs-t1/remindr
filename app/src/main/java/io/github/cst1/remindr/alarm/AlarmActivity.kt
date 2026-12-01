@@ -8,20 +8,24 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -30,12 +34,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import io.github.cst1.remindr.container
+import io.github.cst1.remindr.ui.common.Blob
+import io.github.cst1.remindr.ui.common.shape
 import io.github.cst1.remindr.ui.theme.RemindrTheme
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -66,38 +74,59 @@ class AlarmActivity : ComponentActivity() {
                 val digest = stored?.takeIf { it.fresh() }?.digest
                 val head = digest?.head ?: brief?.first
                 val lines = digest?.lines ?: brief?.second?.lines().orEmpty().filter { it != "Tap to plan your day" }
-                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer) {
-                    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Spacer(Modifier.weight(0.6f))
-                        Text(LocalTime.now().format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)), fontSize = 72.sp, fontWeight = FontWeight.Medium)
-                        Text(if (up) greeting() else title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
-                        Spacer(Modifier.height(28.dp))
-                        if (head != null) {
-                            Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLowest, modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(18.dp)) {
-                                    Text(head, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
-                                    lines.forEach {
-                                        Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
-                                    }
-                                    val source = if (digest != null) "From Hermes" else if (asking) "Asking Hermes for your morning brief…" else null
-                                    source?.let {
-                                        Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 10.dp))
+                val dark = isSystemInDarkTheme()
+                val sky = if (dark) listOf(Color(0xFF1B1447), Color(0xFF4A2468), Color(0xFF8A3A52)) else listOf(Color(0xFFBFD9FF), Color(0xFFFFD9C2), Color(0xFFFFE594))
+                val ink = if (dark) Color.White else Color(0xFF2A1B4A)
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(sky))) {
+                    Box(
+                        Modifier.align(Alignment.TopCenter).offset(y = 40.dp).size(360.dp).clip(Blob.SUNNY.shape())
+                            .background(Color.White.copy(alpha = if (dark) 0.06f else 0.32f)),
+                    )
+                    CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides ink) {
+                        Column(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Spacer(Modifier.weight(0.5f))
+                            Text(
+                                LocalTime.now().format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)),
+                                style = MaterialTheme.typography.displayLarge,
+                                fontSize = 72.sp,
+                                lineHeight = 78.sp,
+                                maxLines = 1,
+                            )
+                            Text(if (up) greeting() else title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+                            Spacer(Modifier.height(24.dp))
+                            if (head != null) {
+                                Surface(
+                                    shape = MaterialTheme.shapes.extraLarge,
+                                    color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = if (dark) 0.82f else 0.9f),
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(Modifier.padding(20.dp)) {
+                                        Text(head, style = MaterialTheme.typography.titleLarge)
+                                        lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 5.dp)) }
+                                        val source = if (digest != null) "From Hermes" else if (asking) "Asking Hermes for your morning brief…" else null
+                                        source?.let {
+                                            Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 12.dp))
+                                        }
                                     }
                                 }
                             }
-                        }
-                        Spacer(Modifier.weight(1f))
-                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                            Spacer(Modifier.weight(1f))
                             if (up) {
-                                Button(onClick = { finish() }, modifier = Modifier.height(64.dp)) {
-                                    Text("Done", style = MaterialTheme.typography.titleMedium)
+                                Button(onClick = { finish() }, modifier = Modifier.fillMaxWidth().height(68.dp)) {
+                                    Text("Done", style = MaterialTheme.typography.titleLarge)
                                 }
                             } else {
-                                FilledTonalButton(onClick = { send(WakeAlarms.ACTION_SNOOZE); finish() }, modifier = Modifier.height(64.dp)) {
-                                    Text("Snooze ${WakeAlarms.SNOOZE_MINUTES} min", style = MaterialTheme.typography.titleMedium)
+                                Button(onClick = { up = true; send(WakeAlarms.ACTION_STOP) }, modifier = Modifier.fillMaxWidth().height(76.dp)) {
+                                    Text("I'm up", style = MaterialTheme.typography.headlineSmall)
                                 }
-                                Button(onClick = { up = true; send(WakeAlarms.ACTION_STOP) }, modifier = Modifier.height(64.dp)) {
-                                    Text("I'm up", style = MaterialTheme.typography.titleMedium)
+                                Spacer(Modifier.height(12.dp))
+                                Button(
+                                    onClick = { send(WakeAlarms.ACTION_SNOOZE); finish() },
+                                    modifier = Modifier.fillMaxWidth().height(60.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = if (dark) 0.16f else 0.6f), contentColor = ink),
+                                ) {
+                                    Text("Snooze ${WakeAlarms.SNOOZE_MINUTES} min", style = MaterialTheme.typography.titleMedium)
                                 }
                             }
                         }

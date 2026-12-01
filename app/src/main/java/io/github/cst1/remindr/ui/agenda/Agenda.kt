@@ -217,7 +217,7 @@ fun AgendaList(vm: AgendaViewModel, modifier: Modifier = Modifier, onOpen: (Agen
                     selected.format(DateTimeFormatter.ofPattern(if (mode == MODE_DAY) "EEE d MMM" else "MMM yyyy")),
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
@@ -326,12 +326,12 @@ private fun DayPill(day: AgendaDay, selected: Boolean, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerLowest,
-        contentColor = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
+        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLowest,
+        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(day.date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()), style = MaterialTheme.typography.labelSmall)
-            Text(day.date.dayOfMonth.toString(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+            Text(day.date.dayOfMonth.toString(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             val load = day.load
             val dark = androidx.compose.foundation.isSystemInDarkTheme()
             val on = when (load) {
@@ -339,7 +339,7 @@ private fun DayPill(day: AgendaDay, selected: Boolean, onClick: () -> Unit) {
                 Load.MODERATE -> if (dark) androidx.compose.ui.graphics.Color(0xFFFFD166) else androidx.compose.ui.graphics.Color(0xFFE0A100)
                 else -> if (dark) androidx.compose.ui.graphics.Color(0xFF7FE0B0) else androidx.compose.ui.graphics.Color(0xFF2FA36B)
             }
-            val off = (if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface).copy(alpha = 0.18f)
+            val off = (if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface).copy(alpha = 0.22f)
             Row(
                 Modifier.padding(top = 3.dp).semantics { contentDescription = "${load.label} day" },
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -362,7 +362,7 @@ private fun DayHeader(date: LocalDate) {
         else -> date.format(DateTimeFormatter.ofPattern("EEEE d MMMM"))
     }
     Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 10.dp), verticalAlignment = Alignment.Bottom) {
-        Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+        Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         if (date == today || date == today.plusDays(1)) {
             Spacer(Modifier.width(8.dp))
             Text(date.format(DateTimeFormatter.ofPattern("EEE d MMM")), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

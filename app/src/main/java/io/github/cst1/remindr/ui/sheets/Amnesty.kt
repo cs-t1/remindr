@@ -56,7 +56,7 @@ fun AmnestySheet(onDismiss: () -> Unit) {
             Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp).navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("Sweep stale to-dos", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium)
+            Text("Sweep stale to-dos", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Text(
                 "Overdue by more than $STALE_DAYS days. Dropping one is a decision, not a failure.",
                 style = MaterialTheme.typography.bodySmall,
@@ -87,7 +87,7 @@ fun AmnestySheet(onDismiss: () -> Unit) {
                 val zone = ZoneId.systemDefault()
                 Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp)) {
-                        Text(r.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+                        Text(r.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         Text(
                             "Due ${Instant.ofEpochMilli(r.dueAt!!).atZone(zone).format(dateFormat)}" +
                                 (suggestions[r.id]?.let { " · Hermes: ${it.first.replace('_', ' ')}, ${it.second}" } ?: ""),

@@ -1,5 +1,36 @@
 package io.github.cst1.remindr
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
 import android.Manifest
 import android.content.Intent
 import android.os.Build
@@ -177,20 +208,7 @@ private fun Root(shared: String?, startTab: String?, request: Pair<String, Long>
             NotesScreen()
             return@CompositionLocalProvider
         }
-        NavigationSuiteScaffold(
-            navigationSuiteType = type,
-            navigationItems = {
-                Tab.entries.forEach { t ->
-                    NavigationSuiteItem(
-                        navigationSuiteType = type,
-                        selected = tab == t.route,
-                        onClick = { go(t.route) },
-                        icon = { Icon(t.icon, contentDescription = t.label) },
-                        label = if (dense) null else ({ Text(t.label) }),
-                    )
-                }
-            },
-        ) {
+        val screens: @Composable () -> Unit = {
             NavHost(nav, startDestination = Tab.Today.route) {
                 composable(Tab.Today.route) {
                     TodayScreen(
@@ -205,6 +223,63 @@ private fun Root(shared: String?, startTab: String?, request: Pair<String, Long>
                 composable(Tab.Plan.route) { PlanScreen(onOpenSettings = { settings = true }, quick = quick) }
                 composable(Tab.Tasks.route) { io.github.cst1.remindr.ui.tasks.TasksScreen() }
                 composable(Tab.Insights.route) { InsightsScreen() }
+            }
+        }
+        if (!dense && !adaptive.windowSizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND)) {
+            var barHeight by remember { mutableStateOf(0.dp) }
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                Box(Modifier.weight(1f).consumeWindowInsets(PaddingValues(bottom = barHeight))) {
+                    screens()
+                    Box(
+                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(18.dp)
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, MaterialTheme.colorScheme.background))),
+                    )
+                }
+                FloatingNav(tab, ::go, Modifier.onSizeChanged { barHeight = with(density) { it.height.toDp() } })
+            }
+        } else {
+            NavigationSuiteScaffold(
+                navigationSuiteType = type,
+                navigationItems = {
+                    Tab.entries.forEach { t ->
+                        NavigationSuiteItem(
+                            navigationSuiteType = type,
+                            selected = tab == t.route,
+                            onClick = { go(t.route) },
+                            icon = { Icon(t.icon, contentDescription = t.label) },
+                            label = if (dense) null else ({ Text(t.label) }),
+                        )
+                    }
+                },
+            ) { screens() }
+        }
+    }
+}
+
+@Composable
+private fun FloatingNav(selected: String, onSelect: (String) -> Unit, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 10.dp), contentAlignment = Alignment.Center) {
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerLowest, shadowElevation = 8.dp) {
+            Row(Modifier.padding(6.dp).height(52.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                Tab.entries.forEach { t ->
+                    val on = t.route == selected
+                    val fill by animateColorAsState(if (on) MaterialTheme.colorScheme.primary else Color.Transparent, label = "navFill")
+                    val ink by animateColorAsState(if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, label = "navInk")
+                    Row(
+                        Modifier.fillMaxHeight().clip(CircleShape).background(fill)
+                            .clickable(role = Role.Tab, onClickLabel = t.label) { onSelect(t.route) }
+                            .animateContentSize(spring(dampingRatio = 0.7f, stiffness = 380f))
+                            .padding(horizontal = if (on) 16.dp else 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(t.icon, contentDescription = t.label, tint = ink)
+                        if (on) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(t.label, color = ink, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        }
+                    }
+                }
             }
         }
     }

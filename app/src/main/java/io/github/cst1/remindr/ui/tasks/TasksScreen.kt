@@ -375,7 +375,7 @@ private fun ScheduleSheet(t: TaskItem, vm: TasksViewModel, onDismiss: () -> Unit
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.navigationBarsPadding().padding(bottom = 8.dp)) {
             Column(Modifier.padding(horizontal = 24.dp)) {
-                Text(t.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium)
+                Text(t.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                 Text(
                     listOfNotNull(t.listName, t.due?.let { "due ${dueLabel(it, t.allDay)}" }).joinToString(" · "),
                     style = MaterialTheme.typography.bodyMedium,
@@ -489,7 +489,7 @@ private fun SetupCard() {
     val context = LocalContext.current
     Column(Modifier.padding(16.dp)) {
         Tile(container = PillTint.LAVENDER.container(), content = PillTint.LAVENDER.content()) {
-            Text("Bring in your CalDAV tasks", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium)
+            Text("Bring in your CalDAV tasks", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.size(4.dp))
             Text(
                 "remindr shows the task lists DAVx⁵ syncs from Nextcloud. Install OpenTasks, then in DAVx⁵ open your account and tick your task lists on the CalDAV tab.",
@@ -514,7 +514,7 @@ private fun PermissionCard(p: TaskProvider, onGranted: () -> Unit) {
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { onGranted() }
     Column(Modifier.padding(16.dp)) {
         Tile(container = PillTint.MINT.container(), content = PillTint.MINT.content()) {
-            Text("Allow access to your tasks", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium)
+            Text("Allow access to your tasks", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.size(4.dp))
             Text("remindr reads your ${p.label} lists and can tick tasks off or give them a date. DAVx⁵ syncs the changes back to Nextcloud.", style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.size(12.dp))
@@ -526,7 +526,7 @@ private fun PermissionCard(p: TaskProvider, onGranted: () -> Unit) {
 @Composable
 private fun Hint(title: String, body: String) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.size(4.dp))
         Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
