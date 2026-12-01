@@ -61,6 +61,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        io.github.cst1.remindr.alarm.AlarmRingService.ringing?.let {
+            startActivity(Intent(this, io.github.cst1.remindr.alarm.AlarmActivity::class.java).putExtra(io.github.cst1.remindr.alarm.WakeAlarms.EXTRA_TITLE, it))
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handle(intent)

@@ -234,6 +234,7 @@ class AlarmReceiver : BroadcastReceiver() {
                 val stale = c.reminders.staleBefore(System.currentTimeMillis() - Duration.ofDays(io.github.cst1.remindr.ui.sheets.STALE_DAYS).toMillis())
                 if (stale.isNotEmpty()) Notifications.amnesty(app, stale.size)
                 c.scheduler.scheduleAmnesty()
+                c.wake.refresh()
             }
             Actions.FOCUS_END -> c.focus.onEnd()
             Actions.FOCUS_DONE -> c.focus.finish(completed = true)
