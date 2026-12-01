@@ -15,3 +15,4 @@
 -dontwarn java.lang.reflect.AnnotatedParameterizedType
 -keep class * extends androidx.work.InputMerger { <init>(); }
 -keep class * extends androidx.work.ListenableWorker { <init>(android.content.Context, androidx.work.WorkerParameters); }
+-keep class * implements androidx.glance.appwidget.action.ActionCallback { <init>(); }
