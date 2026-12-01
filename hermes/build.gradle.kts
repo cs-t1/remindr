@@ -17,6 +17,8 @@ kotlin {
 
 dependencies {
     api(project(":core"))
-    api(libs.openai.java)
+    api(libs.okhttp)
+    api(libs.jackson.databind)
     implementation(libs.kotlinx.coroutines.core)
+    testImplementation(libs.junit)
 }

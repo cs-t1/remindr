@@ -1,5 +1,7 @@
--keep class com.openai.** { *; }
--keep class com.fasterxml.jackson.** { *; }
+-keep class com.fasterxml.jackson.databind.ObjectMapper { <init>(...); }
+-keep @com.fasterxml.jackson.annotation.JacksonAnnotation @interface * { *; }
+-keepclassmembers class com.fasterxml.jackson.databind.** { <init>(...); }
+-keepnames class com.fasterxml.jackson.** { *; }
 -keepattributes Signature,*Annotation*,InnerClasses,EnclosingMethod
 -dontwarn com.fasterxml.jackson.**
 -dontwarn com.google.errorprone.annotations.**

@@ -1,10 +1,6 @@
 package io.github.cst1.remindr.ai
 
 import com.fasterxml.jackson.annotation.JsonPropertyDescription
-import com.openai.client.OpenAIClient
-import com.openai.client.okhttp.OpenAIOkHttpClient
-import com.openai.models.chat.completions.ChatCompletionCreateParams
-import com.openai.models.ResponseFormatJsonSchema
 import io.github.cst1.remindr.domain.DayAdvice
 import io.github.cst1.remindr.domain.Energy
 import io.github.cst1.remindr.domain.PlanContext
@@ -117,51 +113,32 @@ interface StructuredModel {
     suspend fun <T : Any> ask(system: String, user: String, type: Class<T>): T?
 }
 
-internal fun openAiSchema(type: Class<*>): Map<String, com.openai.core.JsonValue> =
-    Schemas.of(type).mapValues { com.openai.core.JsonValue.from(it.value) }
-
 class OpenAiCompatibleModel(baseUrl: String, apiKey: String?, private val model: String) : StructuredModel {
-    private val client: OpenAIClient = OpenAIOkHttpClient.builder()
-        .baseUrl(baseUrl.trimEnd('/'))
-        .apiKey(apiKey?.ifBlank { null } ?: "unused")
-        .timeout(Duration.ofSeconds(120))
-        .build()
+    private val api = Api(baseUrl, apiKey, Duration.ofSeconds(120))
 
     override suspend fun <T : Any> ask(system: String, user: String, type: Class<T>): T? = withContext(Dispatchers.IO) {
         runCatching { structured(system, user, type) }.getOrNull() ?: freeform(system, user, type)
     }
 
-    private fun <T : Any> structured(system: String, user: String, type: Class<T>): T? {
-        val format = ResponseFormatJsonSchema.builder()
-            .jsonSchema(
-                ResponseFormatJsonSchema.JsonSchema.builder()
-                    .name("output")
-                    .schema(ResponseFormatJsonSchema.JsonSchema.Schema.builder().putAllAdditionalProperties(openAiSchema(type)).build())
-                    .strict(true)
-                    .build(),
-            )
-            .build()
-        val params = ChatCompletionCreateParams.builder()
-            .model(model)
-            .addSystemMessage(system)
-            .addUserMessage(user)
-            .responseFormat(format)
-            .build()
-        return client.chat().completions().create(params).choices()
-            .firstNotNullOfOrNull { it.message().content().orElse(null) }
+    private fun <T : Any> complete(system: String, user: String, type: Class<T>, format: Map<String, Any>?): T? {
+        val body = buildMap<String, Any?> {
+            put("model", model)
+            put("messages", listOf(mapOf("role" to "system", "content" to system), mapOf("role" to "user", "content" to user)))
+            format?.let { put("response_format", it) }
+        }
+        return api.call("POST", "/chat/completions", body).path("choices")
+            .firstNotNullOfOrNull { it.path("message").path("content").asText().ifBlank { null } }
             ?.let { Schemas.parse(it, type) }
     }
 
+    private fun <T : Any> structured(system: String, user: String, type: Class<T>): T? = complete(
+        system, user, type,
+        mapOf("type" to "json_schema", "json_schema" to mapOf("name" to "output", "schema" to Schemas.of(type), "strict" to true)),
+    )
+
     private fun <T : Any> freeform(system: String, user: String, type: Class<T>): T? {
         val example = Schemas.mapper.writeValueAsString(type.getDeclaredConstructor().newInstance())
-        val params = ChatCompletionCreateParams.builder()
-            .model(model)
-            .addSystemMessage("$system\n\nReply with only a JSON object shaped like this example, no prose, no code fence:\n$example")
-            .addUserMessage(user)
-            .build()
-        return client.chat().completions().create(params).choices()
-            .firstNotNullOfOrNull { it.message().content().orElse(null) }
-            ?.let { Schemas.parse(it, type) }
+        return complete("$system\n\nReply with only a JSON object shaped like this example, no prose, no code fence:\n$example", user, type, null)
     }
 }
 
@@ -182,11 +159,11 @@ fun explain(e: Throwable): String {
     }
     if (chain.any { it is java.net.ConnectException }) return "Can't connect. Is the Hermes API server running and the port open?"
     if (chain.any { it is java.net.SocketTimeoutException }) return "Hermes took too long to answer."
-    chain.firstNotNullOfOrNull { it as? com.openai.errors.OpenAIServiceException }?.let {
-        return when (it.statusCode()) {
+    chain.firstNotNullOfOrNull { it as? ApiException }?.let {
+        return when (it.status) {
             401, 403 -> "Hermes rejected the API key."
             404 -> "No API at that URL. Does it end in /v1?"
-            else -> "Hermes answered HTTP ${it.statusCode()}."
+            else -> "Hermes answered HTTP ${it.status}."
         }
     }
     return e.message ?: e.javaClass.simpleName

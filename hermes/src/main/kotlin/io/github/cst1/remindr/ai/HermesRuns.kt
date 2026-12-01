@@ -4,10 +4,6 @@ import com.fasterxml.jackson.databind.JsonNode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import java.time.Duration
 
 data class RunControl(
@@ -20,26 +16,15 @@ data class RunControl(
 
 class RunsUnsupported : Exception("This Hermes has no runs API")
 
-class HermesRuns(private val baseUrl: String, private val key: String, private val session: String) {
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(Duration.ofSeconds(15))
-        .readTimeout(Duration.ofSeconds(60))
-        .build()
-    private val json = "application/json".toMediaType()
+class HermesRuns(baseUrl: String, key: String, private val session: String) {
+    private val api = Api(baseUrl, key, Duration.ofSeconds(60))
 
     private suspend fun call(method: String, path: String, body: Map<String, Any?>? = null): JsonNode = withContext(Dispatchers.IO) {
-        val req = Request.Builder().url("$baseUrl$path")
-            .header("Authorization", "Bearer $key")
-            .method(method, body?.let { Schemas.mapper.writeValueAsString(it).toRequestBody(json) })
-            .build()
-        http.newCall(req).execute().use { r ->
-            val text = r.body?.string().orEmpty()
-            if (r.code == 404 && path == "/runs") throw RunsUnsupported()
-            if (!r.isSuccessful) {
-                val msg = runCatching { Schemas.mapper.readTree(text).path("error").path("message").asText() }.getOrNull()?.ifBlank { null }
-                throw IllegalStateException(msg ?: "Hermes answered HTTP ${r.code}")
-            }
-            Schemas.mapper.readTree(text.ifBlank { "{}" })
+        try {
+            api.call(method, path, body)
+        } catch (e: ApiException) {
+            if (e.status == 404 && path == "/runs") throw RunsUnsupported()
+            throw IllegalStateException(if (e.message == "HTTP ${e.status}") "Hermes answered HTTP ${e.status}" else e.message, e)
         }
     }
 

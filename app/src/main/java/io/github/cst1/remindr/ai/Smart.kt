@@ -1,10 +1,6 @@
 package io.github.cst1.remindr.ai
 
 import com.fasterxml.jackson.annotation.JsonPropertyDescription
-import com.openai.client.OpenAIClient
-import com.openai.client.okhttp.OpenAIOkHttpClient
-import com.openai.models.chat.completions.ChatCompletionCreateParams
-import com.openai.models.ResponseFormatJsonSchema
 import io.github.cst1.remindr.data.settings.AiProvider
 import io.github.cst1.remindr.data.settings.AppSettings
 import io.github.cst1.remindr.data.settings.SecretStore

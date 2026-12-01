@@ -1,8 +1,5 @@
 package io.github.cst1.remindr.ai
 
-import com.openai.client.OpenAIClient
-import com.openai.client.okhttp.OpenAIOkHttpClient
-import com.openai.models.responses.ResponseCreateParams
 import io.github.cst1.remindr.domain.PlanContext
 import io.github.cst1.remindr.domain.PlanRules
 import io.github.cst1.remindr.domain.Proposal
@@ -19,11 +16,7 @@ data class HermesReply(val text: String, val proposals: List<Proposal>)
 class HermesClient(baseUrl: String, apiKey: String, private val conversation: String) {
     val runs = HermesRuns(baseUrl, apiKey, conversation)
 
-    private val client: OpenAIClient = OpenAIOkHttpClient.builder()
-        .baseUrl(baseUrl)
-        .apiKey(apiKey)
-        .timeout(Duration.ofMinutes(5))
-        .build()
+    private val api = Api(baseUrl, apiKey, Duration.ofMinutes(5))
     private val fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm")
 
     suspend fun sendWithApprovals(
@@ -102,17 +95,10 @@ class HermesClient(baseUrl: String, apiKey: String, private val conversation: St
             appendLine("[me]")
             append(userText)
         }
-        val params = ResponseCreateParams.builder()
-            .model("hermes")
-            .instructions(INSTRUCTIONS)
-            .conversation(conversation)
-            .input(input)
-            .build()
-        val response = client.responses().create(params)
-        val text = response.output().asSequence()
-            .mapNotNull { it.message().orElse(null) }
-            .flatMap { it.content().asSequence() }
-            .mapNotNull { it.outputText().orElse(null)?.text() }
+        val response = api.call("POST", "/responses", mapOf("model" to "hermes", "instructions" to INSTRUCTIONS, "conversation" to conversation, "input" to input))
+        val text = response.path("output")
+            .flatMap { it.path("content") }
+            .mapNotNull { it.path("text").asText().ifEmpty { null } }
             .joinToString("\n")
         val (prose, proposals) = extract(text)
         HermesReply(prose, PlanRules.validate(DayAdvice("", proposals), ctx).proposals)
