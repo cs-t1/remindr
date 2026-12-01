@@ -261,9 +261,11 @@ private fun SleepTile(s: TodayState, onClick: () -> Unit) {
 @Composable
 private fun NextUpTile(s: TodayState, onOpen: (AgendaItem) -> Unit) {
     val next = s.nextUp
+    val tint = next?.let { io.github.cst1.remindr.ui.theme.calendarTint(it.event.color) }
+        ?: io.github.cst1.remindr.ui.theme.Tint(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
     Tile(
-        container = MaterialTheme.colorScheme.primaryContainer,
-        content = MaterialTheme.colorScheme.onPrimaryContainer,
+        container = tint.container,
+        content = tint.content,
         onClick = next?.let { { onOpen(it) } },
     ) {
         if (next == null) {
@@ -284,7 +286,7 @@ private fun NextUpTile(s: TodayState, onOpen: (AgendaItem) -> Unit) {
             }
             next.meet?.let { link ->
                 Spacer(Modifier.width(8.dp))
-                io.github.cst1.remindr.ui.common.JoinButton(link, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary)
+                io.github.cst1.remindr.ui.common.JoinButton(link, tint.content, tint.container)
             }
         }
         Spacer(Modifier.padding(3.dp))
@@ -311,8 +313,8 @@ private fun NextUpTile(s: TodayState, onOpen: (AgendaItem) -> Unit) {
             LinearWavyProgressIndicator(
                 progress = { progress },
                 modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                color = tint.content,
+                trackColor = tint.content.copy(alpha = 0.2f),
             )
         }
     }
@@ -320,13 +322,14 @@ private fun NextUpTile(s: TodayState, onOpen: (AgendaItem) -> Unit) {
 
 @Composable
 private fun AfterTile(next: AgendaItem.Event, onOpen: (AgendaItem) -> Unit) {
-    Tile(container = PillTint.PEACH.container(), content = PillTint.PEACH.content(), onClick = { onOpen(next) }) {
+    val tint = io.github.cst1.remindr.ui.theme.calendarTint(next.event.color)
+    Tile(container = tint.container, content = tint.content, onClick = { onOpen(next) }) {
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Then · ${next.start.format(timeFormat)}", style = MaterialTheme.typography.labelLarge)
                 Text(next.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
-            next.meet?.let { link -> io.github.cst1.remindr.ui.common.JoinButton(link, PillTint.PEACH.content(), PillTint.PEACH.container()) }
+            next.meet?.let { link -> io.github.cst1.remindr.ui.common.JoinButton(link, tint.content, tint.container) }
         }
     }
 }
