@@ -142,7 +142,7 @@ class AppContainer(val context: Context) {
     }
 
     suspend fun refreshWidgets() {
-        runCatching { AgendaWidget().updateAll(context) }
+        runCatching { AgendaWidget.refresh(context) }
     }
 }
 

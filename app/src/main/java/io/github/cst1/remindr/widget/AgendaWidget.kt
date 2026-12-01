@@ -5,6 +5,19 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.glance.appwidget.state.getAppWidgetState
+import androidx.glance.appwidget.state.updateAppWidgetState
+import androidx.glance.appwidget.updateAll
+import androidx.glance.currentState
+import androidx.glance.state.PreferencesGlanceStateDefinition
+import java.time.temporal.ChronoUnit
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -74,17 +87,28 @@ data class WidgetItem(
 
 data class WidgetData(
     val today: LocalDate,
+    val selected: LocalDate,
+    val weekStart: LocalDate,
     val energy: Energy,
     val items: List<WidgetItem>,
     val busyDays: Set<LocalDate>,
 )
 
 class AgendaWidget : GlanceAppWidget() {
-    override val sizeMode = SizeMode.Responsive(setOf(SMALL, MEDIUM, LARGE))
+    override val sizeMode = SizeMode.Responsive(setOf(SMALL, MEDIUM, WIDE, LARGE, WIDE_LARGE))
+
+    override val stateDefinition = PreferencesGlanceStateDefinition
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val data = load(context)
-        provideContent { GlanceTheme { Content(data) } }
+        val initial = load(context, selectedDay(getAppWidgetState<Preferences>(context, id)))
+        provideContent {
+            val prefs = currentState<Preferences>()
+            val selected = selectedDay(prefs)
+            val stamp = prefs[STAMP] ?: 0L
+            var data by remember { mutableStateOf(initial) }
+            LaunchedEffect(selected, stamp) { data = load(context, selected) }
+            GlanceTheme { Content(data) }
+        }
     }
 
     override suspend fun providePreview(context: Context, widgetCategory: Int) {
@@ -95,17 +119,44 @@ class AgendaWidget : GlanceAppWidget() {
         val SMALL = DpSize(110.dp, 60.dp)
         val MEDIUM = DpSize(250.dp, 110.dp)
         val LARGE = DpSize(250.dp, 280.dp)
+        val WIDE = DpSize(320.dp, 110.dp)
+        val WIDE_LARGE = DpSize(320.dp, 280.dp)
         val reminderKey = ActionParameters.Key<Long>("reminderId")
+        val dayKey = ActionParameters.Key<Long>("day")
+        val shiftKey = ActionParameters.Key<Long>("shift")
+        val SELECTED = longPreferencesKey("selected_day")
+        val SELECTED_AT = longPreferencesKey("selected_at")
+        val STAMP = longPreferencesKey("stamp")
+        private const val SPAN_DAYS = 3L
+        private const val RESET_AFTER_MS = 15 * 60_000L
 
-        suspend fun load(context: Context): WidgetData {
+        fun selectedDay(p: Preferences): LocalDate {
+            val day = p[SELECTED] ?: return LocalDate.now()
+            if (System.currentTimeMillis() - (p[SELECTED_AT] ?: 0L) > RESET_AFTER_MS) return LocalDate.now()
+            return LocalDate.ofEpochDay(day)
+        }
+
+        suspend fun refresh(context: Context) {
+            GlanceAppWidgetManager(context).getGlanceIds(AgendaWidget::class.java).forEach { id ->
+                updateAppWidgetState(context, id) { it[STAMP] = System.currentTimeMillis() }
+            }
+            AgendaWidget().updateAll(context)
+        }
+
+        suspend fun load(context: Context, selected: LocalDate = LocalDate.now()): WidgetData {
             val c = context.container
             val zone = ZoneId.systemDefault()
             val now = Instant.now()
             val today = LocalDate.now()
+            val weekStart = today.plusWeeks(Math.floorDiv(ChronoUnit.DAYS.between(today, selected), 7L))
+            val until = maxOf(weekStart.plusDays(7), selected.plusDays(SPAN_DAYS))
             val hidden = c.settings.current().hiddenCalendars
-            val events = c.calendar.instances(today.atStartOfDay(zone).toInstant(), today.plusDays(7).atStartOfDay(zone).toInstant())
+            val events = c.calendar.instances(weekStart.atStartOfDay(zone).toInstant(), until.atStartOfDay(zone).toInstant())
                 .filter { it.calendarId !in hidden }
-            val soon = events.filter { it.end.isAfter(now) && it.begin.isBefore(today.plusDays(2).atStartOfDay(zone).toInstant()) }
+            val from = if (selected == today) now else selected.atStartOfDay(zone).toInstant()
+            val to = selected.plusDays(SPAN_DAYS).atStartOfDay(zone).toInstant()
+            val fromMs = selected.atStartOfDay(zone).toInstant().toEpochMilli()
+            val soon = events.filter { it.end.isAfter(from) && it.begin.isBefore(to) }
                 .map {
                     WidgetItem(
                         key = "e${it.eventId}${it.begin}",
@@ -119,14 +170,15 @@ class AgendaWidget : GlanceAppWidget() {
                         energy = it.energy,
                     )
                 }
-            val reminders = c.reminders.openDueBefore(today.plusDays(2).atStartOfDay(zone).toInstant().toEpochMilli()).map {
+            val reminders = c.reminders.openDueBefore(to.toEpochMilli()).filter { selected == today || it.dueAt!! >= fromMs }.map {
                 val due = Instant.ofEpochMilli(it.dueAt!!).atZone(zone).toLocalDateTime()
+                val overdue = selected == today && due.toLocalDate().isBefore(today)
                 WidgetItem(
                     key = "r${it.id}",
                     title = it.title,
-                    start = if (due.toLocalDate().isBefore(today)) today.atStartOfDay() else due,
+                    start = if (overdue) today.atStartOfDay() else due,
                     end = null,
-                    allDay = it.allDay || due.toLocalDate().isBefore(today),
+                    allDay = it.allDay || overdue,
                     location = it.location,
                     color = 0,
                     reminderId = it.id,
@@ -136,6 +188,8 @@ class AgendaWidget : GlanceAppWidget() {
             val items = (soon + reminders).sortedWith(compareBy({ it.start?.toLocalDate() }, { !it.allDay }, { it.start }))
             return WidgetData(
                 today = today,
+                selected = selected,
+                weekStart = weekStart,
                 energy = c.energyNow().first,
                 items = items,
                 busyDays = events.map { it.begin.atZone(zone).toLocalDate() }.toSet(),
@@ -147,6 +201,8 @@ class AgendaWidget : GlanceAppWidget() {
             val t = { h: Int, m: Int -> today.atTime(h, m) }
             return WidgetData(
                 today = today,
+                selected = today,
+                weekStart = today,
                 energy = Energy.HIGH,
                 items = listOf(
                     WidgetItem("1", "Deep work", t(9, 30), t(11, 30), false, null, 0xFF6750A4.toInt(), null, Energy.HIGH),
@@ -177,13 +233,14 @@ private fun Content(data: WidgetData) {
             Small(data)
             return@Column
         }
-        Header(data)
-        if (size.height >= LARGE_HEIGHT) {
+        val large = size.height >= LARGE_HEIGHT
+        Header(data, arrows = !large, roomy = size.width >= ROOMY_WIDTH)
+        if (large) {
             Spacer(GlanceModifier.height(8.dp))
             WeekStrip(data)
         }
         Spacer(GlanceModifier.height(8.dp))
-        val next = data.items.firstOrNull { !it.allDay && it.reminderId == null }
+        val next = data.items.firstOrNull { !it.allDay && it.reminderId == null }?.takeIf { data.selected == data.today }
         next?.let {
             NextTile(it, data.today)
             Spacer(GlanceModifier.height(6.dp))
@@ -200,6 +257,21 @@ private fun Content(data: WidgetData) {
 private val MEDIUM_WIDTH = 200.dp
 private val MEDIUM_HEIGHT = 100.dp
 private val LARGE_HEIGHT = 260.dp
+private val ROOMY_WIDTH = 300.dp
+
+private fun goTo(day: LocalDate) = actionRunCallback<WidgetDayAction>(actionParametersOf(AgendaWidget.dayKey to day.toEpochDay()))
+
+private fun shiftBy(days: Long) = actionRunCallback<WidgetDayAction>(actionParametersOf(AgendaWidget.shiftKey to days))
+
+@Composable
+private fun NavButton(label: String, days: Long) {
+    Box(
+        modifier = GlanceModifier.size(28.dp).cornerRadius(14.dp).background(GlanceTheme.colors.secondaryContainer).clickable(shiftBy(days)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, style = TextStyle(color = GlanceTheme.colors.onSecondaryContainer, fontSize = 17.sp, fontWeight = FontWeight.Bold))
+    }
+}
 
 @Composable
 private fun Small(data: WidgetData) {
@@ -218,46 +290,81 @@ private fun Small(data: WidgetData) {
 }
 
 @Composable
-private fun Header(data: WidgetData) {
+private fun Header(data: WidgetData, arrows: Boolean, roomy: Boolean) {
+    val day = data.selected
+    val isToday = day == data.today
+    val full = roomy && !arrows
+    val name = if (full) JTextStyle.FULL else JTextStyle.SHORT
+    val second = when {
+        arrows && isToday -> "${day.month.getDisplayName(JTextStyle.SHORT, Locale.getDefault())} · ${data.energy.emoji}"
+        arrows -> "↩ today"
+        else -> day.month.getDisplayName(name, Locale.getDefault())
+    }
     Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            data.today.dayOfMonth.toString(),
-            style = TextStyle(color = GlanceTheme.colors.primary, fontSize = 30.sp, fontWeight = FontWeight.Bold),
-        )
-        Spacer(GlanceModifier.width(8.dp))
-        Column {
+        if (arrows) {
+            NavButton("‹", -1)
+            Spacer(GlanceModifier.width(6.dp))
+        }
+        Row(modifier = GlanceModifier.clickable(goTo(data.today)), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                data.today.dayOfWeek.getDisplayName(JTextStyle.FULL, Locale.getDefault()),
-                style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Medium),
+                day.dayOfMonth.toString(),
+                style = TextStyle(color = GlanceTheme.colors.primary, fontSize = 30.sp, fontWeight = FontWeight.Bold),
             )
-            Text(
-                data.today.month.getDisplayName(JTextStyle.FULL, Locale.getDefault()),
-                style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 12.sp),
-            )
+            Spacer(GlanceModifier.width(8.dp))
+            Column {
+                Text(
+                    day.dayOfWeek.getDisplayName(name, Locale.getDefault()),
+                    style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Medium),
+                )
+                Text(
+                    second,
+                    style = TextStyle(
+                        color = if (arrows && !isToday) GlanceTheme.colors.primary else GlanceTheme.colors.onSurfaceVariant,
+                        fontSize = 12.sp,
+                    ),
+                )
+            }
+        }
+        if (arrows) {
+            Spacer(GlanceModifier.width(6.dp))
+            NavButton("›", 1)
         }
         Spacer(GlanceModifier.defaultWeight())
-        Box(
-            modifier = GlanceModifier.background(GlanceTheme.colors.secondaryContainer).cornerRadius(16.dp)
-                .padding(horizontal = 10.dp, vertical = 4.dp),
-        ) {
-            Text("${data.energy.emoji} ${data.energy.label}", style = TextStyle(color = GlanceTheme.colors.onSecondaryContainer, fontSize = 12.sp))
+        if (!arrows && !isToday) {
+            Pill("Today", GlanceTheme.colors.primaryContainer, GlanceTheme.colors.onPrimaryContainer, goTo(data.today))
+        } else if (!arrows && roomy) {
+            Pill("${data.energy.emoji} ${data.energy.label}", GlanceTheme.colors.secondaryContainer, GlanceTheme.colors.onSecondaryContainer, null)
         }
-        Spacer(GlanceModifier.width(6.dp))
-        Box(
-            modifier = GlanceModifier.size(32.dp).background(GlanceTheme.colors.secondaryContainer).cornerRadius(16.dp)
-                .clickable(actionStartIntent(Intent().setClassName("io.github.cst1.remindr", MainActivity::class.java.name).putExtra(MainActivity.EXTRA_REQUEST, MainActivity.REQUEST_VOICE))),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text("🎙", style = TextStyle(fontSize = 15.sp))
+        if (roomy || isToday) {
+            RoundButton("🎙", GlanceTheme.colors.secondaryContainer, GlanceTheme.colors.onSecondaryContainer, 15) {
+                actionStartIntent(Intent().setClassName("io.github.cst1.remindr", MainActivity::class.java.name).putExtra(MainActivity.EXTRA_REQUEST, MainActivity.REQUEST_VOICE))
+            }
+            Spacer(GlanceModifier.width(6.dp))
         }
-        Spacer(GlanceModifier.width(6.dp))
-        Box(
-            modifier = GlanceModifier.size(32.dp).background(GlanceTheme.colors.primary).cornerRadius(16.dp)
-                .clickable(actionStartIntent(Intent().setClassName("io.github.cst1.remindr", MainActivity::class.java.name).putExtra(MainActivity.EXTRA_QUICK_ADD, true))),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text("+", style = TextStyle(color = GlanceTheme.colors.onPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold))
+        RoundButton("+", GlanceTheme.colors.primary, GlanceTheme.colors.onPrimary, 20) {
+            actionStartIntent(Intent().setClassName("io.github.cst1.remindr", MainActivity::class.java.name).putExtra(MainActivity.EXTRA_QUICK_ADD, true))
         }
+    }
+}
+
+@Composable
+private fun Pill(label: String, bg: ColorProvider, fg: ColorProvider, onClick: androidx.glance.action.Action?) {
+    Box(
+        modifier = GlanceModifier.background(bg).cornerRadius(16.dp).padding(horizontal = 10.dp, vertical = 4.dp)
+            .let { if (onClick != null) it.clickable(onClick) else it },
+    ) {
+        Text(label, style = TextStyle(color = fg, fontSize = 12.sp, fontWeight = FontWeight.Medium))
+    }
+    Spacer(GlanceModifier.width(6.dp))
+}
+
+@Composable
+private fun RoundButton(label: String, bg: ColorProvider, fg: ColorProvider, size: Int, action: () -> androidx.glance.action.Action) {
+    Box(
+        modifier = GlanceModifier.size(32.dp).background(bg).cornerRadius(16.dp).clickable(action()),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, style = TextStyle(color = fg, fontSize = size.sp, fontWeight = FontWeight.Bold))
     }
 }
 
@@ -279,30 +386,49 @@ private fun NextTile(item: WidgetItem, today: LocalDate) {
 
 @Composable
 private fun WeekStrip(data: WidgetData) {
-    Row(modifier = GlanceModifier.fillMaxWidth()) {
+    Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        NavButton("‹", -7)
+        Spacer(GlanceModifier.width(2.dp))
         (0 until 7).forEach { i ->
-            val day = data.today.plusDays(i.toLong())
-            val isToday = i == 0
+            val day = data.weekStart.plusDays(i.toLong())
+            val selected = day == data.selected
+            val isToday = day == data.today
             Column(
                 modifier = GlanceModifier.defaultWeight().cornerRadius(12.dp)
-                    .background(if (isToday) GlanceTheme.colors.primaryContainer else GlanceTheme.colors.widgetBackground)
-                    .padding(vertical = 4.dp),
+                    .background(
+                        when {
+                            selected -> GlanceTheme.colors.primary
+                            isToday -> GlanceTheme.colors.primaryContainer
+                            else -> GlanceTheme.colors.widgetBackground
+                        },
+                    )
+                    .padding(vertical = 4.dp)
+                    .clickable(goTo(day)),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
                     day.dayOfWeek.getDisplayName(JTextStyle.NARROW, Locale.getDefault()),
-                    style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 11.sp),
+                    style = TextStyle(color = if (selected) GlanceTheme.colors.onPrimary else GlanceTheme.colors.onSurfaceVariant, fontSize = 11.sp),
                 )
                 Text(
                     day.dayOfMonth.toString(),
                     style = TextStyle(
-                        color = if (isToday) GlanceTheme.colors.onPrimaryContainer else GlanceTheme.colors.onSurface,
+                        color = when {
+                            selected -> GlanceTheme.colors.onPrimary
+                            isToday -> GlanceTheme.colors.onPrimaryContainer
+                            else -> GlanceTheme.colors.onSurface
+                        },
                         fontSize = 14.sp, fontWeight = FontWeight.Medium,
                     ),
                 )
-                Text(if (day in data.busyDays) "•" else " ", style = TextStyle(color = GlanceTheme.colors.primary, fontSize = 10.sp))
+                Text(
+                    if (day in data.busyDays) "•" else " ",
+                    style = TextStyle(color = if (selected) GlanceTheme.colors.onPrimary else GlanceTheme.colors.primary, fontSize = 10.sp),
+                )
             }
         }
+        Spacer(GlanceModifier.width(2.dp))
+        NavButton("›", 7)
     }
 }
 
@@ -393,6 +519,18 @@ private fun whenLabel(item: WidgetItem, today: LocalDate): String {
         mins < 0 && item.end?.isAfter(LocalDateTime.now()) == true -> "now · until ${item.end.format(timeFmt)}"
         start.toLocalDate() == today -> start.format(timeFmt)
         else -> "Tomorrow ${start.format(timeFmt)}"
+    }
+}
+
+class WidgetDayAction : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        updateAppWidgetState(context, glanceId) { p ->
+            val target = parameters[AgendaWidget.dayKey]?.let(LocalDate::ofEpochDay)
+                ?: AgendaWidget.selectedDay(p).plusDays(parameters[AgendaWidget.shiftKey] ?: 0L)
+            p[AgendaWidget.SELECTED] = target.toEpochDay()
+            p[AgendaWidget.SELECTED_AT] = System.currentTimeMillis()
+        }
+        AgendaWidget().update(context, glanceId)
     }
 }
 

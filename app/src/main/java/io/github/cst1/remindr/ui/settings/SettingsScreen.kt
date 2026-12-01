@@ -167,6 +167,22 @@ fun SettingsScreen(onBack: () -> Unit) {
                 Toggle("Energy check-in nudges (10, 14, 18 h)", s.checkInNudges) { on -> set { it.copy(checkInNudges = on) } }
             }
             Tile {
+                Text("Home-screen widget", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                Text(
+                    "Today, your energy and what's next. Tap a day or the arrows to look ahead; tap the date to come back to today.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                val ctx = LocalContext.current
+                val scope = androidx.compose.runtime.rememberCoroutineScope()
+                OutlinedButton(onClick = {
+                    scope.launch {
+                        androidx.glance.appwidget.GlanceAppWidgetManager(ctx)
+                            .requestPinGlanceAppWidget(io.github.cst1.remindr.widget.AgendaWidgetReceiver::class.java)
+                    }
+                }) { Text("Add to home screen") }
+            }
+            Tile {
                 Text("Parsing", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
                 Toggle("Day before month (3/12 = 3 Dec)", s.dayFirstDates) { on -> set { it.copy(dayFirstDates = on) } }
             }
