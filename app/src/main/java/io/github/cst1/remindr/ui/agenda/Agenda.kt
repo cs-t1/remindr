@@ -141,6 +141,14 @@ fun AgendaList(vm: AgendaViewModel, modifier: Modifier = Modifier, onOpen: (Agen
         }
     }
 
+    var pendingJump by remember { mutableStateOf<LocalDate?>(null) }
+    LaunchedEffect(mode, pendingJump) {
+        if (mode == 0) pendingJump?.let {
+            pendingJump = null
+            jumpTo(it)
+        }
+    }
+
     Column(modifier) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = if (header) 12.dp else 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (header && !LocalDense.current.dense) {
@@ -171,7 +179,10 @@ fun AgendaList(vm: AgendaViewModel, modifier: Modifier = Modifier, onOpen: (Agen
             }
         }
         if (mode == 1) {
-            ThreeDayPager(days, pager, onOpen, Modifier.fillMaxSize().padding(top = 8.dp))
+            ThreeDayPager(days, pager, onOpen, onMore = { d ->
+                mode = 0
+                pendingJump = d
+            }, modifier = Modifier.fillMaxSize().padding(top = 8.dp))
             return@Column
         }
         var drag by remember { mutableStateOf(0f) }

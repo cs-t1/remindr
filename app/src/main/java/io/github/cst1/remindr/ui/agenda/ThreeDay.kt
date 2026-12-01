@@ -69,7 +69,7 @@ private const val MAX_HOUR_DP = 160f
 private const val LAST_HOUR = 24
 
 @Composable
-fun ThreeDayPager(days: List<AgendaDay>, pager: PagerState, onOpen: (AgendaItem) -> Unit, modifier: Modifier = Modifier) {
+fun ThreeDayPager(days: List<AgendaDay>, pager: PagerState, onOpen: (AgendaItem) -> Unit, onMore: (LocalDate) -> Unit, modifier: Modifier = Modifier) {
     val base = if (LocalDense.current.dense) 40f else 56f
     var hourDp by rememberSaveable { mutableFloatStateOf(base) }
     var offset by rememberSaveable { mutableFloatStateOf(-1f) }
@@ -97,7 +97,7 @@ fun ThreeDayPager(days: List<AgendaDay>, pager: PagerState, onOpen: (AgendaItem)
         },
     )
     HorizontalPager(state = pager, modifier = modifier, beyondViewportPageCount = 1) { page ->
-        ThreeDay(days.drop(page).take(3), grid, onOpen = onOpen)
+        ThreeDay(days.drop(page).take(3), grid, onOpen = onOpen, onMore = onMore)
     }
 }
 
@@ -110,7 +110,7 @@ private class Grid(
 )
 
 @Composable
-private fun ThreeDay(window: List<AgendaDay>, grid: Grid, onOpen: (AgendaItem) -> Unit) {
+private fun ThreeDay(window: List<AgendaDay>, grid: Grid, onOpen: (AgendaItem) -> Unit, onMore: (LocalDate) -> Unit) {
     val today = LocalDate.now()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(60_000); now = System.currentTimeMillis() } }
@@ -161,7 +161,7 @@ private fun ThreeDay(window: List<AgendaDay>, grid: Grid, onOpen: (AgendaItem) -
                     }
                 }
                 window.forEach { day ->
-                    DayColumn(day, hourHeight, isToday = day.date == today, now = now, onOpen = onOpen, modifier = Modifier.weight(1f))
+                    DayColumn(day, hourHeight, isToday = day.date == today, now = now, onOpen = onOpen, onMore = onMore, modifier = Modifier.weight(1f))
                 }
             }
         }
@@ -189,6 +189,7 @@ private data class Placed(val item: AgendaItem, val startMin: Int, val endMin: I
 }
 
 private const val SHORT_MINUTES = 15
+private val CHIP_HEIGHT = 18.dp
 
 private fun layout(day: AgendaDay): List<Placed> {
     val placed = day.items.mapNotNull { item ->
@@ -221,7 +222,25 @@ private fun layout(day: AgendaDay): List<Placed> {
 }
 
 @Composable
-private fun DayColumn(day: AgendaDay, hourHeight: Dp, isToday: Boolean, now: Long, onOpen: (AgendaItem) -> Unit, modifier: Modifier) {
+private fun ShortChip(item: AgendaItem, y: Dp, onOpen: (AgendaItem) -> Unit) {
+    val (bg, fg) = when (item) {
+        is AgendaItem.Event -> calendarTint(item.event.color).let { t -> t.container to t.content }
+        is AgendaItem.Reminder -> energyTint(item.energy).let { t -> t.container to t.content }
+    }
+    Text(
+        (if (item is AgendaItem.Reminder) "○ " else "• ") + item.title,
+        modifier = Modifier.offset(y = y).fillMaxWidth(0.9f).height(CHIP_HEIGHT)
+            .clip(RoundedCornerShape(6.dp)).background(bg.copy(alpha = 0.9f)).clickable { onOpen(item) }
+            .padding(horizontal = 4.dp, vertical = 1.dp),
+        color = fg,
+        style = MaterialTheme.typography.labelSmall,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+@Composable
+private fun DayColumn(day: AgendaDay, hourHeight: Dp, isToday: Boolean, now: Long, onOpen: (AgendaItem) -> Unit, onMore: (LocalDate) -> Unit, modifier: Modifier) {
     val outline = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
     val placed = remember(day) { layout(day) }
     BoxWithConstraints(modifier.height(hourHeight * (LAST_HOUR - FIRST_HOUR)).padding(horizontal = 1.dp)) {
@@ -251,21 +270,39 @@ private fun DayColumn(day: AgendaDay, hourHeight: Dp, isToday: Boolean, now: Lon
                 }
             }
         }
-        placed.filter { it.short }.forEach { p ->
-            val (bg, fg) = when (val it = p.item) {
-                is AgendaItem.Event -> calendarTint(it.event.color).let { t -> t.container to t.content }
-                is AgendaItem.Reminder -> energyTint(it.energy).let { t -> t.container to t.content }
+        val clusters = mutableListOf<MutableList<Placed>>()
+        var clusterTop = 0.dp
+        placed.filter { it.short }.sortedBy { it.startMin }.forEach { p ->
+            val y = hourHeight * (p.startMin / 60f)
+            if (clusters.isNotEmpty() && y < clusterTop + CHIP_HEIGHT * 2) {
+                clusters.last() += p
+            } else {
+                clusters += mutableListOf(p)
+                clusterTop = y
             }
-            Text(
-                (if (p.item is AgendaItem.Reminder) "○ " else "• ") + p.item.title,
-                modifier = Modifier.offset(y = hourHeight * (p.startMin / 60f)).fillMaxWidth(0.9f)
-                    .clip(RoundedCornerShape(6.dp)).background(bg.copy(alpha = 0.9f)).clickable { onOpen(p.item) }
-                    .padding(horizontal = 4.dp, vertical = 1.dp),
-                color = fg,
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        }
+        clusters.forEach { c ->
+            val top = hourHeight * (c.first().startMin / 60f)
+            if (c.size <= 2) {
+                var bottom = (-1000).dp
+                c.forEach { p ->
+                    val y = maxOf(hourHeight * (p.startMin / 60f), bottom + 1.dp)
+                    bottom = y + CHIP_HEIGHT
+                    ShortChip(p.item, y, onOpen)
+                }
+            } else {
+                ShortChip(c.first().item, top, onOpen)
+                Text(
+                    "+${c.size - 1} more",
+                    modifier = Modifier.offset(y = top + CHIP_HEIGHT + 1.dp).height(CHIP_HEIGHT)
+                        .clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.secondaryContainer)
+                        .clickable { onMore(day.date) }.padding(horizontal = 6.dp, vertical = 1.dp),
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                )
+            }
         }
         if (isToday) {
             val t = java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault()).toLocalDateTime()
