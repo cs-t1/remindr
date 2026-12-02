@@ -89,6 +89,20 @@ final class Store {
         }
     }
 
+    var refreshing = false
+
+    func refresh() {
+        guard !refreshing else { return }
+        refreshing = true
+        if !sample { ek.refreshSourcesIfNecessary() }
+        reload()
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            self?.reload()
+            self?.refreshing = false
+        }
+    }
+
     func reload() {
         guard !sample else { return }
         now = Date()

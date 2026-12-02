@@ -127,7 +127,7 @@ struct RemindrApp: App {
                 Button("Previous") { nav.shift(-1) }.keyboardShortcut(.leftArrow, modifiers: .command)
                 Button("Next") { nav.shift(1) }.keyboardShortcut(.rightArrow, modifiers: .command)
                 Divider()
-                Button("Refresh") { store.reload() }.keyboardShortcut("r")
+                Button("Reload Calendars") { store.refresh() }.keyboardShortcut("r")
                 Button("Floating Timer") { delegate.toggleTimer() }.keyboardShortcut("t")
             }
         }
@@ -221,7 +221,7 @@ struct MenuBarContent: View {
             openWindow(id: "main")
             NSApp.activate(ignoringOtherApps: true)
         }
-        Button("Refresh") { store.reload() }
+        Button("Reload Calendars") { store.refresh() }
         Divider()
         Button("Quit remindr") { NSApp.terminate(nil) }.keyboardShortcut("q")
     }

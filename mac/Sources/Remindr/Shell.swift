@@ -132,12 +132,15 @@ private struct HeaderBar: View {
                     .buttonStyle(Chip())
                     .help("Quick Add (⌘N)")
                     .popover(isPresented: $nav.quickAdd, arrowEdge: .bottom) { QuickAddPopover(done: { nav.quickAdd = false }) }
+                Button { store.refresh() } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .rotationEffect(.degrees(store.refreshing ? 360 : 0))
+                        .animation(store.refreshing ? .linear(duration: 0.8).repeatForever(autoreverses: false) : .default, value: store.refreshing)
+                }
+                .buttonStyle(Chip())
+                .help("Reload calendars (⌘R)")
                 if nav.pane == .agenda {
                     SearchField(text: $nav.search).frame(width: 190)
-                } else {
-                    Button { store.reload() } label: { Image(systemName: "arrow.clockwise") }
-                        .buttonStyle(Chip())
-                        .help("Refresh (⌘R)")
                 }
             }
             if nav.pane == .agenda {
