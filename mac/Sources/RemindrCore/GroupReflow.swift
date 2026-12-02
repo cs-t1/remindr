@@ -111,13 +111,16 @@ public enum GroupReflow {
         return GroupPlan(placed: placed, blocker: nil, refusal: nil, limit: limit, lead: lead.id)
     }
 
-    public static func reach(_ members: [Member], held: Int, edit: Edit, delta: Int, dayStart: Int = 0, dayEnd: Int = Reflow.day, range: Int = 240) -> Reach {
+    public static func reach(_ members: [Member], held: Int, edit: Edit, delta: Int, dayStart: Int = 0, dayEnd: Int = Reflow.day) -> Reach {
         let p = plan(members, held: held, edit: edit, delta: delta, dayStart: dayStart, dayEnd: dayEnd)
         guard !p.ok, edit == .move, delta != 0, p.refusal != .attached else { return Reach(plan: p, delta: delta, passed: nil) }
         let dir = delta > 0 ? 1 : -1
-        for k in stride(from: Reflow.step, through: range, by: Reflow.step) {
+        var last = p.placed[p.lead]
+        for k in stride(from: Reflow.step, through: dayEnd - dayStart, by: Reflow.step) {
             let q = plan(members, held: held, edit: edit, delta: delta + dir * k, dayStart: dayStart, dayEnd: dayEnd)
             if q.ok { return Reach(plan: q, delta: delta + dir * k, passed: p.blocker) }
+            if q.placed[q.lead] == last { break }
+            last = q.placed[q.lead]
         }
         return Reach(plan: p, delta: delta, passed: nil)
     }

@@ -96,14 +96,17 @@ object GroupReflow {
         return Plan(placed, null, null, limit, lead.id)
     }
 
-    fun reach(members: List<Member>, held: Long, edit: Edit, delta: Int, dayStart: Int = 0, dayEnd: Int = Reflow.DAY, range: Int = 240): Reach {
+    fun reach(members: List<Member>, held: Long, edit: Edit, delta: Int, dayStart: Int = 0, dayEnd: Int = Reflow.DAY): Reach {
         val p = plan(members, held, edit, delta, dayStart, dayEnd)
         if (p.ok || edit != Edit.MOVE || delta == 0 || p.refusal == Refusal.ATTACHED) return Reach(p, delta, null)
         val dir = if (delta > 0) 1 else -1
+        var last = p.placed[p.lead]
         var k = Reflow.STEP
-        while (k <= range) {
+        while (k <= dayEnd - dayStart) {
             val q = plan(members, held, edit, delta + dir * k, dayStart, dayEnd)
             if (q.ok) return Reach(q, delta + dir * k, p.blocker)
+            if (q.placed[q.lead] == last) break
+            last = q.placed[q.lead]
             k += Reflow.STEP
         }
         return Reach(p, delta, null)

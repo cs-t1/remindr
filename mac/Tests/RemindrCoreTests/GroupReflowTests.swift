@@ -100,3 +100,20 @@ private let errand = [
     #expect(later.plan.placed[1] == Span(h(22, 30), h(31, 30)))
     #expect(!GroupReflow.plan([sleep, breakfast], held: 1, edit: .move, delta: 60, dayEnd: h(32)).ok)
 }
+
+@Test func aGroupJumpsPastLunchAndACallWhenNothingFitsBetween() {
+    let day = [
+        Member(id: 1, span: Span(h(9, 51), h(10, 51)), flex: .attached, group: "g"),
+        Member(id: 2, span: Span(h(10, 51), h(12, 6)), flex: .free, group: "g"),
+        Member(id: 3, span: Span(h(12, 9), h(13)), flex: .attached, group: "g"),
+        Member(id: 4, span: Span(h(13), h(13, 30)), flex: .flexible, limits: Limits(window: Span(h(11, 30), h(14, 30)), minLength: 30)),
+        Member(id: 5, span: Span(h(13, 30), h(14, 30)), flex: .free),
+        Member(id: 6, span: Span(h(14, 30), h(15, 30)), flex: .fixed),
+    ]
+    #expect(GroupReflow.plan(day, held: 2, edit: .move, delta: 60).ok)
+    #expect(!GroupReflow.plan(day, held: 2, edit: .move, delta: 75).ok)
+    let r = GroupReflow.reach(day, held: 2, edit: .move, delta: 75)
+    #expect(r.plan.ok)
+    #expect(r.plan.placed[1]!.start >= h(15, 30))
+    #expect(r.passed != nil)
+}

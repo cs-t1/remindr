@@ -99,4 +99,22 @@ class GroupReflowTest {
         assertEquals(60, r.delta)
         assertEquals(null, r.passed)
     }
+
+    @Test
+    fun aGroupJumpsPastLunchAndACallWhenNothingFitsBetween() {
+        val day = listOf(
+            Member(1, Span(h(9, 51), h(10, 51)), Flex.ATTACHED, group = "g"),
+            Member(2, Span(h(10, 51), h(12, 6)), Flex.FREE, group = "g"),
+            Member(3, Span(h(12, 9), h(13)), Flex.ATTACHED, group = "g"),
+            Member(4, Span(h(13), h(13, 30)), Flex.FLEXIBLE, Limits(window = Span(h(11, 30), h(14, 30)), minLength = 30)),
+            Member(5, Span(h(13, 30), h(14, 30)), Flex.FREE),
+            Member(6, Span(h(14, 30), h(15, 30)), Flex.FIXED),
+        )
+        assertTrue(GroupReflow.plan(day, 2, Edit.MOVE, 60).ok)
+        assertFalse(GroupReflow.plan(day, 2, Edit.MOVE, 75).ok)
+        val r = GroupReflow.reach(day, 2, Edit.MOVE, 75)
+        assertTrue(r.plan.ok)
+        assertTrue(r.plan.placed.getValue(1).start >= h(15, 30))
+        assertTrue(r.passed != null)
+    }
 }
