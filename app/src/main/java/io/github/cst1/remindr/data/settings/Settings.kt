@@ -51,6 +51,9 @@ data class AppSettings(
     val autoAlarmMinute: Int = 21 * 60 + 30,
     val prepMinutes: Int = 60,
     val wallpaperColors: Boolean = false,
+    val nagMinutes: Int = 10,
+    val routines: List<io.github.cst1.remindr.domain.Routine> = io.github.cst1.remindr.domain.Routine.DEFAULTS,
+    val speakSteps: Boolean = true,
     val intakeCalendarId: Long? = null,
     val hermesUrl: String = "",
     val hermesConversation: String = "remindr-planning",
@@ -81,6 +84,9 @@ class SettingsStore(private val context: Context) {
         val autoAlarmMinute = intPreferencesKey("auto_alarm_minute")
         val prepMinutes = intPreferencesKey("prep_minutes")
         val wallpaperColors = booleanPreferencesKey("wallpaper_colors")
+        val nagMinutes = intPreferencesKey("nag_minutes")
+        val routines = stringPreferencesKey("routines")
+        val speakSteps = booleanPreferencesKey("speak_steps")
         val intakeCalendar = longPreferencesKey("intake_calendar")
         val hermesUrl = stringPreferencesKey("hermes_url")
         val hermesConversation = stringPreferencesKey("hermes_conversation")
@@ -116,6 +122,9 @@ class SettingsStore(private val context: Context) {
         autoAlarmMinute = p[Keys.autoAlarmMinute] ?: (21 * 60 + 30),
         prepMinutes = p[Keys.prepMinutes] ?: 60,
         wallpaperColors = p[Keys.wallpaperColors] ?: false,
+        nagMinutes = p[Keys.nagMinutes] ?: 10,
+        routines = p[Keys.routines]?.let { raw -> raw.lines().mapNotNull(io.github.cst1.remindr.domain.Routine::parse) } ?: io.github.cst1.remindr.domain.Routine.DEFAULTS,
+        speakSteps = p[Keys.speakSteps] ?: true,
         intakeCalendarId = p[Keys.intakeCalendar],
         hermesUrl = p[Keys.hermesUrl].orEmpty(),
         hermesConversation = p[Keys.hermesConversation] ?: "remindr-planning",
@@ -148,6 +157,9 @@ class SettingsStore(private val context: Context) {
             p[Keys.autoAlarmMinute] = s.autoAlarmMinute
             p[Keys.prepMinutes] = s.prepMinutes
             p[Keys.wallpaperColors] = s.wallpaperColors
+            p[Keys.nagMinutes] = s.nagMinutes
+            p[Keys.routines] = s.routines.joinToString("\n") { it.serialize() }
+            p[Keys.speakSteps] = s.speakSteps
             s.intakeCalendarId?.let { p[Keys.intakeCalendar] = it } ?: p.remove(Keys.intakeCalendar)
             p[Keys.hermesUrl] = s.hermesUrl
             p[Keys.hermesConversation] = s.hermesConversation

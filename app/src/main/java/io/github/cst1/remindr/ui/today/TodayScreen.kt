@@ -1,5 +1,8 @@
 package io.github.cst1.remindr.ui.today
 
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -103,6 +106,8 @@ fun TodayScreen(onOpenSettings: () -> Unit, onOpenPlan: () -> Unit, request: Pai
     var pickAlarm by remember { mutableStateOf(false) }
     val planning by vm.planningAlarm.collectAsStateWithLifecycle()
     val askingBrief by vm.askingBrief.collectAsStateWithLifecycle()
+    val routineRun by vm.routineRun.collectAsStateWithLifecycle()
+    val openRoutine = io.github.cst1.remindr.ui.routine.LocalOpenRoutine.current
 
     LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
     val adding = androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
@@ -127,12 +132,12 @@ fun TodayScreen(onOpenSettings: () -> Unit, onOpenPlan: () -> Unit, request: Pai
             if (twoPane) {
                 Row(Modifier.fillMaxSize()) {
                     Bento(state, Modifier.weight(1f), columns = bentoColumns, onOpenSettings, onOpenPlan,
-                        { energySheet = true }, { sleepSheet = true }, { openItem = it }, vm::toggle, showToday = false, onAmnesty = { amnesty = true }, onTake = vm::take, onHabits = { habits = true }, onAlarm = { pickAlarm = true }, onAutoAlarm = vm::autoAlarm, planningAlarm = planning, onAskBrief = vm::askBrief, askingBrief = askingBrief, onAdd = { adding.value = !adding.value }, onNotes = onOpenNotes)
+                        { energySheet = true }, { sleepSheet = true }, { openItem = it }, vm::toggle, showToday = false, onAmnesty = { amnesty = true }, onTake = vm::take, onHabits = { habits = true }, onAlarm = { pickAlarm = true }, onAutoAlarm = vm::autoAlarm, planningAlarm = planning, onAskBrief = vm::askBrief, askingBrief = askingBrief, routineRun = routineRun, onRoutine = { r -> vm.startRoutine(r); openRoutine() }, onOpenRoutine = openRoutine, onAdd = { adding.value = !adding.value }, onNotes = onOpenNotes)
                     AgendaList(agendaVm, Modifier.weight(1f).padding(end = 16.dp), onOpen = { openItem = it })
                 }
             } else {
                 Bento(state, Modifier.fillMaxSize(), columns = 1, onOpenSettings, onOpenPlan,
-                    { energySheet = true }, { sleepSheet = true }, { openItem = it }, vm::toggle, showToday = true, onAmnesty = { amnesty = true }, onTake = vm::take, onHabits = { habits = true }, onAlarm = { pickAlarm = true }, onAutoAlarm = vm::autoAlarm, planningAlarm = planning, onAskBrief = vm::askBrief, askingBrief = askingBrief, onAdd = { adding.value = !adding.value }, onNotes = onOpenNotes)
+                    { energySheet = true }, { sleepSheet = true }, { openItem = it }, vm::toggle, showToday = true, onAmnesty = { amnesty = true }, onTake = vm::take, onHabits = { habits = true }, onAlarm = { pickAlarm = true }, onAutoAlarm = vm::autoAlarm, planningAlarm = planning, onAskBrief = vm::askBrief, askingBrief = askingBrief, routineRun = routineRun, onRoutine = { r -> vm.startRoutine(r); openRoutine() }, onOpenRoutine = openRoutine, onAdd = { adding.value = !adding.value }, onNotes = onOpenNotes)
             }
         }
     }
@@ -165,6 +170,9 @@ private fun Bento(
     planningAlarm: Boolean = false,
     onAskBrief: () -> Unit = {},
     askingBrief: Boolean = false,
+    routineRun: io.github.cst1.remindr.domain.RoutineRun? = null,
+    onRoutine: (io.github.cst1.remindr.domain.Routine) -> Unit = {},
+    onOpenRoutine: () -> Unit = {},
     onAdd: () -> Unit = {},
     onNotes: () -> Unit = {},
 ) {
@@ -180,6 +188,7 @@ private fun Bento(
         s.focus?.let { f -> item(span = { full }) { FocusTile(f) } }
         item(span = { full }) { NextUpTile(s, onOpen) }
         s.brief?.let { b -> item(span = { full }) { BriefTile(b, s.hermes, askingBrief, onAskBrief) } }
+        if (s.routines.isNotEmpty() || routineRun != null) item(span = { full }) { RoutinesTile(s, routineRun, onRoutine, onOpenRoutine) }
         item { EnergyTile(s, onEnergy) }
         item { SleepTile(s, onSleep) }
         val now = LocalDateTime.now()
@@ -409,6 +418,57 @@ private fun BriefTile(brief: TodayBrief, hermes: Boolean, asking: Boolean, onAsk
                             Spacer(Modifier.width(6.dp))
                             Text(if (brief.fromHermesAt == null) "Ask Hermes" else "Regenerate")
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RoutinesTile(
+    s: TodayState,
+    run: io.github.cst1.remindr.domain.RoutineRun?,
+    onStart: (io.github.cst1.remindr.domain.Routine) -> Unit,
+    onOpen: () -> Unit,
+) {
+    val tint = PillTint.MINT
+    Tile(container = tint.container(), content = tint.content(), onClick = if (run != null) onOpen else null, decor = { SmallDecor(tint.content(), Blob.FLOWER) }) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ShapeBadge(Icons.Rounded.Checklist, tint, Blob.FLOWER)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                if (run != null) {
+                    val i = run.current ?: 0
+                    val left = ((run.stepEnd() ?: 0L) - System.currentTimeMillis()) / 60_000
+                    Text("${run.routine.name} · step ${i + 1} of ${run.routine.steps.size}", style = MaterialTheme.typography.labelLarge)
+                    Text(run.routine.steps[i].title, style = MaterialTheme.typography.titleLarge)
+                    Text(if (left >= 0) "${left + 1} min left · tap to open" else "time's up · tap to open", style = MaterialTheme.typography.bodySmall)
+                } else {
+                    Text("Routines", style = MaterialTheme.typography.titleMedium)
+                    Text("Step by step, with a timer for each", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        if (run == null) {
+            androidx.compose.foundation.layout.FlowRow(
+                Modifier.padding(top = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                s.routines.forEach { r ->
+                    val done = s.routinesDone[r.name]
+                    Button(
+                        onClick = { onStart(r) },
+                        colors = if (done == null) ButtonDefaults.buttonColors(containerColor = tint.content(), contentColor = tint.container())
+                        else ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest, contentColor = tint.content()),
+                    ) {
+                        Icon(if (done == null) Icons.Rounded.PlayArrow else Icons.Rounded.Check, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (done == null) "${r.name} · ${r.minutes} min"
+                            else "${r.name} · done ${java.time.Instant.ofEpochMilli(done).atZone(java.time.ZoneId.systemDefault()).toLocalTime().format(timeFormat)}",
+                        )
                     }
                 }
             }

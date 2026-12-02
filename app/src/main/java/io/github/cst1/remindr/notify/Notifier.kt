@@ -91,6 +91,12 @@ object Actions {
     const val FOCUS_DONE = "remindr.FOCUS_DONE"
     const val FOCUS_EXTEND = "remindr.FOCUS_EXTEND"
     const val FOCUS_STOP = "remindr.FOCUS_STOP"
+    const val REMINDER_NAG = "remindr.REMINDER_NAG"
+    const val ROUTINE_DONE = "remindr.ROUTINE_DONE"
+    const val ROUTINE_SKIP = "remindr.ROUTINE_SKIP"
+    const val ROUTINE_EXTEND = "remindr.ROUTINE_EXTEND"
+    const val ROUTINE_STEP_END = "remindr.ROUTINE_STEP_END"
+    const val EXTRA_COUNT = "count"
     const val CHECK_IN_NUDGE = "remindr.CHECK_IN_NUDGE"
     const val CHECK_IN_LOG = "remindr.CHECK_IN_LOG"
     const val WIDGET_TICK = "remindr.WIDGET_TICK"
@@ -118,6 +124,24 @@ class Scheduler(private val context: Context) {
             alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
         }
     }
+
+    fun scheduleNag(id: Long, count: Int, everyMinutes: Int) {
+        val pi = pending(Actions.REMINDER_NAG, NAG_CODE + id.toInt()) {
+            putExtra(Actions.EXTRA_ID, id)
+            putExtra(Actions.EXTRA_COUNT, count)
+        }
+        if (everyMinutes <= 0) {
+            alarms.cancel(pi)
+            return
+        }
+        var at = LocalDateTime.now().plusMinutes(everyMinutes.toLong())
+        if (at.hour >= QUIET_FROM || at.hour < QUIET_UNTIL) {
+            at = at.toLocalDate().let { if (at.hour >= QUIET_FROM) it.plusDays(1) else it }.atTime(QUIET_UNTIL, 0)
+        }
+        exact(at.atZone(zone).toInstant().toEpochMilli(), pi)
+    }
+
+    fun cancelNag(id: Long) = alarms.cancel(pending(Actions.REMINDER_NAG, NAG_CODE + id.toInt()) { putExtra(Actions.EXTRA_ID, id) })
 
     fun scheduleReminder(r: ReminderEntity) {
         val pi = pending(Actions.REMINDER_FIRE, r.id.toInt()) { putExtra(Actions.EXTRA_ID, r.id) }
@@ -202,7 +226,11 @@ class Scheduler(private val context: Context) {
         const val AMNESTY_CODE = 900_005
         const val NEXT_UP_ALERT_CODE = 900_006
         const val WIDGET_CODE = 900_007
+        const val ROUTINE_CODE = 900_008
+        const val NAG_CODE = 950_000_000
         val CHECK_IN_HOURS = listOf(10, 14, 18)
+        const val QUIET_FROM = 22
+        const val QUIET_UNTIL = 8
     }
 }
 
@@ -223,12 +251,31 @@ class AlarmReceiver : BroadcastReceiver() {
         val c = app.container
         val id = intent.getLongExtra(Actions.EXTRA_ID, -1)
         when (intent.action) {
-            Actions.REMINDER_FIRE -> c.reminders.get(id)?.takeIf { !it.done }?.let { Notifications.reminder(app, it) }
+            Actions.REMINDER_FIRE -> c.reminders.get(id)?.takeIf { !it.done }?.let {
+                Notifications.reminder(app, it)
+                c.scheduler.scheduleNag(id, 1, c.settings.current().nagMinutes)
+            }
+            Actions.REMINDER_NAG -> {
+                val r = c.reminders.get(id)
+                val due = r?.dueAt
+                if (r != null && !r.done && due != null && due <= System.currentTimeMillis()) {
+                    val count = intent.getIntExtra(Actions.EXTRA_COUNT, 1)
+                    NotificationManagerCompat.from(app).cancel(Notifications.reminderTag, id.toInt())
+                    Notifications.reminder(app, r, count)
+                    c.scheduler.scheduleNag(id, count + 1, c.settings.current().nagMinutes)
+                }
+            }
+            Actions.ROUTINE_DONE -> c.routines.tick()
+            Actions.ROUTINE_SKIP -> c.routines.skip()
+            Actions.ROUTINE_EXTEND -> c.routines.extend(2)
+            Actions.ROUTINE_STEP_END -> c.routines.onStepEnd()
             Actions.REMINDER_DONE -> {
+                c.scheduler.cancelNag(id)
                 c.actions.completeReminder(id)
                 NotificationManagerCompat.from(app).cancel(Notifications.reminderTag, id.toInt())
             }
             Actions.REMINDER_SNOOZE -> {
+                c.scheduler.cancelNag(id)
                 c.actions.snoozeReminder(id, intent.getIntExtra(Actions.EXTRA_MINUTES, 15))
                 NotificationManagerCompat.from(app).cancel(Notifications.reminderTag, id.toInt())
             }
@@ -279,6 +326,8 @@ object Notifications {
     const val FOCUS_ID = 5
     const val COMMUTE_ID = 6
     const val ALARM_PLAN_ID = 10
+    const val ROUTINE_ID = 11
+    const val ROUTINE_CUE_ID = 12
 
     private fun openApp(context: Context): PendingIntent = PendingIntent.getActivity(
         context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
@@ -293,14 +342,20 @@ object Notifications {
 
     private fun canPost(context: Context) = NotificationManagerCompat.from(context).areNotificationsEnabled()
 
-    fun reminder(context: Context, r: ReminderEntity) {
+    fun reminder(context: Context, r: ReminderEntity, nagged: Int = 0) {
         if (!canPost(context)) return
         val code = r.id.toInt()
         val n = NotificationCompat.Builder(context, Channels.REMINDERS)
             .ownGroup("reminder.${r.id}")
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(r.title)
-            .setContentText(listOfNotNull(Energy.ofOrNull(r.energy)?.let { "${it.emoji} ${it.label} energy" }, r.location).joinToString(" · ").ifEmpty { "Reminder" })
+            .setContentText(
+                listOfNotNull(
+                    if (nagged > 0) "Reminder ${nagged + 1}: still open" else null,
+                    Energy.ofOrNull(r.energy)?.let { "${it.emoji} ${it.label} energy" },
+                    r.location,
+                ).joinToString(" · ").ifEmpty { "Reminder" },
+            )
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(openApp(context))

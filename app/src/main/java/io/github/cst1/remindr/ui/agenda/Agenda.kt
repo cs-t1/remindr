@@ -1,5 +1,6 @@
 package io.github.cst1.remindr.ui.agenda
 
+import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.foundation.layout.Column
@@ -88,9 +89,10 @@ const val MODE_LIST = 2
 
 class AgendaViewModel(private val c: AppContainer) : ViewModel() {
     private val pokes = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-    val days: StateFlow<List<AgendaDay>> = merge(c.calendar.changes(), c.reminders.open().map { }, c.settings.settings.map { }, pokes)
+    private val horizon = MutableStateFlow(DAYS)
+    val days: StateFlow<List<AgendaDay>> = merge(c.calendar.changes(), c.reminders.open().map { }, c.settings.settings.map { }, pokes, horizon.map { })
         .conflate()
-        .map { c.loadAgenda(LocalDate.now(), DAYS) }
+        .map { c.loadAgenda(LocalDate.now(), horizon.value) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val extras: StateFlow<AgendaExtras> = merge(c.settings.settings.map { }, c.db.checkIns().since(0).map { })
         .conflate()
@@ -105,6 +107,10 @@ class AgendaViewModel(private val c: AppContainer) : ViewModel() {
 
     fun refresh() {
         pokes.tryEmit(Unit)
+    }
+
+    fun extend() {
+        if (horizon.value < MAX_DAYS) horizon.value += DAYS
     }
 
     fun fit(s: GapSuggestion) {
@@ -135,6 +141,7 @@ class AgendaViewModel(private val c: AppContainer) : ViewModel() {
 
     companion object {
         const val DAYS = 60
+        const val MAX_DAYS = 730
     }
 }
 
@@ -169,10 +176,14 @@ fun AgendaList(vm: AgendaViewModel, modifier: Modifier = Modifier, onOpen: (Agen
     val scope = rememberCoroutineScope()
     var selected by remember { mutableStateOf(LocalDate.now()) }
     var mode by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(if (header) MODE_DAY else MODE_LIST) }
-    val pager = androidx.compose.foundation.pager.rememberPagerState { (days.size - 2).coerceAtLeast(1) }
+    val strip = rememberLazyListState()
     val dayPager = androidx.compose.foundation.pager.rememberPagerState { days.size.coerceAtLeast(1) }
-    LaunchedEffect(pager.currentPage, mode) {
-        if (mode == MODE_THREE) days.getOrNull(pager.currentPage)?.let { selected = it.date }
+    val stripFirst by remember { androidx.compose.runtime.derivedStateOf { strip.firstVisibleItemIndex } }
+    LaunchedEffect(stripFirst, mode) {
+        if (mode == MODE_THREE) {
+            days.getOrNull(stripFirst)?.let { selected = it.date }
+            if (stripFirst > days.size - 10) vm.extend()
+        }
     }
     LaunchedEffect(dayPager.currentPage, mode) {
         if (mode == MODE_DAY) days.getOrNull(dayPager.currentPage)?.let { selected = it.date }
@@ -194,7 +205,7 @@ fun AgendaList(vm: AgendaViewModel, modifier: Modifier = Modifier, onOpen: (Agen
         val index = days.indexOfFirst { it.date == date }.coerceAtLeast(0)
         when (mode) {
             MODE_DAY -> scope.launch { dayPager.animateScrollToPage(index) }
-            MODE_THREE -> scope.launch { pager.animateScrollToPage(index.coerceAtMost((days.size - 3).coerceAtLeast(0))) }
+            MODE_THREE -> scope.launch { strip.animateScrollToItem(index) }
             else -> {
                 val target = indexOfDay.entries.filter { !it.key.isBefore(date) }.minByOrNull { it.key }?.value
                 target?.let { scope.launch { list.animateScrollToItem(it) } }
@@ -231,7 +242,7 @@ fun AgendaList(vm: AgendaViewModel, modifier: Modifier = Modifier, onOpen: (Agen
                     val index = days.indexOfFirst { it.date == selected }.coerceAtLeast(0)
                     when (m) {
                         MODE_DAY -> scope.launch { dayPager.scrollToPage(index) }
-                        MODE_THREE -> scope.launch { pager.scrollToPage(index.coerceAtMost((days.size - 3).coerceAtLeast(0))) }
+                        MODE_THREE -> scope.launch { strip.scrollToItem(index) }
                         else -> pendingJump = selected
                     }
                 },
@@ -251,7 +262,7 @@ fun AgendaList(vm: AgendaViewModel, modifier: Modifier = Modifier, onOpen: (Agen
             }
         }
         if (mode == MODE_THREE) {
-            DayGridPager(days, pager, span = 3, onOpen = onOpen, onMore = { d ->
+            DayStrip(days, strip, onOpen = onOpen, onMore = { d ->
                 mode = MODE_LIST
                 pendingJump = d
             }, modifier = Modifier.fillMaxSize().padding(top = 8.dp))

@@ -113,8 +113,22 @@ class AlarmActivity : ComponentActivity() {
                             }
                             Spacer(Modifier.weight(1f))
                             if (up) {
-                                Button(onClick = { finish() }, modifier = Modifier.fillMaxWidth().height(68.dp)) {
-                                    Text("Done", style = MaterialTheme.typography.titleLarge)
+                                val settings by container.settings.settings.collectAsState(initial = null)
+                                val routine = settings?.routines?.firstOrNull { it.afterWake }
+                                if (routine != null) {
+                                    Button(onClick = { startRoutine(routine) }, modifier = Modifier.fillMaxWidth().height(76.dp)) {
+                                        Text("Start ${routine.name.lowercase()} routine", style = MaterialTheme.typography.titleLarge)
+                                    }
+                                    Spacer(Modifier.height(12.dp))
+                                    Button(
+                                        onClick = { finish() },
+                                        modifier = Modifier.fillMaxWidth().height(60.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = if (dark) 0.16f else 0.6f), contentColor = ink),
+                                    ) { Text("Done", style = MaterialTheme.typography.titleMedium) }
+                                } else {
+                                    Button(onClick = { finish() }, modifier = Modifier.fillMaxWidth().height(68.dp)) {
+                                        Text("Done", style = MaterialTheme.typography.titleLarge)
+                                    }
                                 }
                             } else {
                                 Button(onClick = { up = true; send(WakeAlarms.ACTION_STOP) }, modifier = Modifier.fillMaxWidth().height(76.dp)) {
@@ -140,6 +154,25 @@ class AlarmActivity : ComponentActivity() {
         in 3..11 -> "Good morning"
         in 12..17 -> "Good afternoon"
         else -> "Good evening"
+    }
+
+    private fun startRoutine(routine: io.github.cst1.remindr.domain.Routine) {
+        container.routines.start(routine)
+        val open = Intent(this, io.github.cst1.remindr.MainActivity::class.java)
+            .putExtra(io.github.cst1.remindr.MainActivity.EXTRA_REQUEST, io.github.cst1.remindr.MainActivity.REQUEST_ROUTINE)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val keyguard = getSystemService(android.app.KeyguardManager::class.java)
+        if (keyguard?.isKeyguardLocked == true) {
+            keyguard.requestDismissKeyguard(this, object : android.app.KeyguardManager.KeyguardDismissCallback() {
+                override fun onDismissSucceeded() {
+                    startActivity(open)
+                    finish()
+                }
+            })
+        } else {
+            startActivity(open)
+            finish()
+        }
     }
 
     private fun send(action: String) {

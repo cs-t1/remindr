@@ -133,6 +133,7 @@ class MainActivity : ComponentActivity() {
         const val REQUEST_FOCUS = "focus"
         const val REQUEST_AMNESTY = "amnesty"
         const val REQUEST_ALARM = "alarm"
+        const val REQUEST_ROUTINE = "routine"
     }
 }
 
@@ -168,7 +169,11 @@ private fun Root(shared: String?, startTab: String?, request: Pair<String, Long>
     var settings by rememberSaveable { mutableStateOf(false) }
     var focusOpen by rememberSaveable { mutableStateOf(false) }
     var notesOpen by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(request) { if (request?.first == MainActivity.REQUEST_FOCUS) focusOpen = true }
+    var routineOpen by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(request) {
+        if (request?.first == MainActivity.REQUEST_FOCUS) focusOpen = true
+        if (request?.first == MainActivity.REQUEST_ROUTINE) routineOpen = true
+    }
     fun go(route: String) {
         tab = route
         if (route == Tab.Today.route) {
@@ -182,7 +187,7 @@ private fun Root(shared: String?, startTab: String?, request: Pair<String, Long>
         }
     }
     LaunchedEffect(startTab, quick, request) {
-        if (startTab != null && request?.first != MainActivity.REQUEST_FOCUS) {
+        if (startTab != null && request?.first != MainActivity.REQUEST_FOCUS && request?.first != MainActivity.REQUEST_ROUTINE) {
             settings = false
             notesOpen = false
         }
@@ -192,7 +197,15 @@ private fun Root(shared: String?, startTab: String?, request: Pair<String, Long>
     val type = if (dense) NavigationSuiteType.ShortNavigationBarCompact
     else NavigationSuiteScaffoldDefaults.navigationSuiteType(adaptive)
 
-    CompositionLocalProvider(LocalDense provides Density(dense), io.github.cst1.remindr.ui.focus.LocalOpenFocus provides { focusOpen = true }) {
+    CompositionLocalProvider(
+        LocalDense provides Density(dense),
+        io.github.cst1.remindr.ui.focus.LocalOpenFocus provides { focusOpen = true },
+        io.github.cst1.remindr.ui.routine.LocalOpenRoutine provides { routineOpen = true },
+    ) {
+        if (routineOpen) {
+            io.github.cst1.remindr.ui.routine.RoutineScreen(onMinimize = { routineOpen = false })
+            return@CompositionLocalProvider
+        }
         if (focusOpen) {
             androidx.activity.compose.BackHandler { focusOpen = false }
             io.github.cst1.remindr.ui.focus.FocusScreen(onMinimize = { focusOpen = false })

@@ -1,5 +1,11 @@
 package io.github.cst1.remindr.ui.agenda
 
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -89,6 +95,14 @@ fun DayGridPager(
     onFit: (GapSuggestion) -> Unit = {},
     onLegend: () -> Unit = {},
 ) {
+    val grid = rememberGrid(span)
+    HorizontalPager(state = pager, modifier = modifier, beyondViewportPageCount = 1) { page ->
+        ThreeDay(days.drop(page).take(span), grid, onOpen = onOpen, onMore = onMore, extras = extras.takeIf { span == 1 }, onFit = onFit, onLegend = onLegend)
+    }
+}
+
+@Composable
+private fun rememberGrid(span: Int): Grid {
     val base = if (LocalDense.current.dense) 40f else if (span == 1) 84f else 56f
     var hourDp by rememberSaveable { mutableFloatStateOf(base) }
     var offset by rememberSaveable { mutableFloatStateOf(-1f) }
@@ -100,7 +114,7 @@ fun DayGridPager(
         offset = (offset - delta).coerceIn(0f, maxOffset())
         old - offset
     }
-    val grid = Grid(
+    return Grid(
         hourHeight = hourDp.dp,
         offset = { offset },
         scroll = scroll,
@@ -115,10 +129,110 @@ fun DayGridPager(
             offset = ((offset + anchor) * (hourDp / before) - anchor).coerceIn(0f, maxOffset())
         },
     )
-    HorizontalPager(state = pager, modifier = modifier, beyondViewportPageCount = 1) { page ->
-        ThreeDay(days.drop(page).take(span), grid, onOpen = onOpen, onMore = onMore, extras = extras.takeIf { span == 1 }, onFit = onFit, onLegend = onLegend)
+}
+
+@Composable
+fun DayStrip(
+    days: List<AgendaDay>,
+    state: LazyListState,
+    onOpen: (AgendaItem) -> Unit,
+    onMore: (LocalDate) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val grid = rememberGrid(3)
+    val today = LocalDate.now()
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (true) {
+                now = System.currentTimeMillis()
+                delay(60_000)
+            }
+        }
+    }
+    val zoom by rememberUpdatedState(grid.onZoom)
+    val gutter = 40.dp
+    val visible by remember { derivedStateOf { state.layoutInfo.visibleItemsInfo.map { it.index } } }
+    val rows = visible.maxOfOrNull { i -> days.getOrNull(i)?.let { d -> allDayOf(d).size.let { n -> if (n > 3) 4 else n } } ?: 0 } ?: 0
+    val allDayHeight by androidx.compose.animation.core.animateDpAsState(CHIP_HEIGHT * rows + 2.dp * rows, label = "allDay")
+    val headerHeight = 34.dp
+    val pointer = Modifier
+        .scrollable(grid.scroll, Orientation.Vertical)
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false)
+                do {
+                    val event = awaitPointerEvent()
+                    if (event.changes.count { it.pressed } >= 2) {
+                        val z = event.calculateZoom()
+                        if (z != 1f) zoom(z, event.calculateCentroid(useCurrent = true).y)
+                        event.changes.forEach { it.consume() }
+                    }
+                } while (event.changes.any { it.pressed })
+            }
+        }
+    BoxWithConstraints(modifier.padding(horizontal = 8.dp)) {
+        val column = (maxWidth - gutter) / 3
+        Row(Modifier.fillMaxSize().then(pointer)) {
+            Column(Modifier.width(gutter).fillMaxHeight()) {
+                Spacer(Modifier.height(headerHeight + allDayHeight))
+                HorizontalDivider(Modifier.padding(top = 6.dp))
+                Box(Modifier.fillMaxSize().clipToBounds().onSizeChanged { grid.onViewport(it.height) }) {
+                    Column(Modifier.wrapContentHeight(Alignment.Top, unbounded = true).offset { IntOffset(0, -grid.offset().roundToInt()) }) {
+                        (FIRST_HOUR until LAST_HOUR).forEach { h ->
+                            Box(Modifier.height(grid.hourHeight).fillMaxWidth(), contentAlignment = Alignment.TopEnd) {
+                                if (h > 0) Text("%02d".format(h), Modifier.padding(end = 6.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+            LazyRow(
+                state = state,
+                flingBehavior = androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior(state, androidx.compose.foundation.gestures.snapping.SnapPosition.Start),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                items(days, key = { it.date.toString() }) { day ->
+                    val isToday = day.date == today
+                    Column(Modifier.width(column).fillMaxHeight()) {
+                        Row(Modifier.height(headerHeight).fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                day.date.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.getDefault()),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isToday) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Box(
+                                Modifier.size(26.dp).clip(CircleShape).background(if (isToday) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    day.date.dayOfMonth.toString(),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = if (isToday) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                        Column(Modifier.height(allDayHeight).fillMaxWidth().padding(horizontal = 2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            val items = allDayOf(day)
+                            items.take(3).forEach { Chip(it, onOpen) }
+                            if (items.size > 3) Text("+${items.size - 3}", style = MaterialTheme.typography.labelSmall, modifier = Modifier.clickable { onMore(day.date) })
+                        }
+                        HorizontalDivider(Modifier.padding(top = 6.dp))
+                        Box(Modifier.fillMaxSize().clipToBounds()) {
+                            Box(Modifier.fillMaxWidth().wrapContentHeight(Alignment.Top, unbounded = true).offset { IntOffset(0, -grid.offset().roundToInt()) }) {
+                                DayColumn(day, grid.hourHeight, isToday = isToday, now = now, onOpen = onOpen, onMore = onMore, modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
+
+private fun allDayOf(day: AgendaDay) = day.items.filter { it.allDay || (it is AgendaItem.Reminder && it.start == null) }
 
 private class Grid(
     val hourHeight: Dp,

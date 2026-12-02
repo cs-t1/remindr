@@ -1,5 +1,8 @@
 package io.github.cst1.remindr.ui.settings
 
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.rounded.Close
@@ -231,6 +234,51 @@ fun SettingsScreen(onBack: () -> Unit) {
                     }
                 }
                 Toggle("Energy check-in nudges (10, 14, 18 h)", s.checkInNudges) { on -> set { it.copy(checkInNudges = on) } }
+                Text("Repeat reminders until done", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+                val nags = listOf(0, 5, 10, 15, 30)
+                ChoiceRow(nags.map { if (it == 0) "Off" else "$it min" }, nags.indexOf(s.nagMinutes).coerceAtLeast(0), { i -> set { it.copy(nagMinutes = nags[i]) } }, compact = true)
+                Text(
+                    "A to-do reminder comes back until you tap Done or snooze it. Swiping it away doesn't stop it. Quiet from 22:00 to 8:00.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Tile {
+                io.github.cst1.remindr.ui.common.TileHeader("Routines", androidx.compose.material.icons.Icons.Rounded.Checklist, io.github.cst1.remindr.ui.common.PillTint.MINT)
+                Text(
+                    "Step-by-step routines with a timer for each step. Start them from Today; one marked \"after the alarm\" is offered when you tap I'm up.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                var editingRoutine by remember { mutableStateOf<Int?>(null) }
+                s.routines.forEachIndexed { i, r ->
+                    androidx.compose.material3.ListItem(
+                        headlineContent = { Text(r.name) },
+                        supportingContent = { Text("${r.steps.size} steps · ${r.minutes} min" + if (r.afterWake) " · after the alarm" else "") },
+                        trailingContent = {
+                            IconButton(onClick = { set { it.copy(routines = it.routines.filterIndexed { j, _ -> j != i }) } }) {
+                                Icon(androidx.compose.material.icons.Icons.Rounded.Close, "Remove ${r.name}")
+                            }
+                        },
+                        colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+                        modifier = Modifier.clickable { editingRoutine = i },
+                    )
+                }
+                OutlinedButton(onClick = { editingRoutine = -1 }) { Text("Add a routine") }
+                Toggle("Speak each step aloud", s.speakSteps) { on -> set { it.copy(speakSteps = on) } }
+                editingRoutine?.let { i ->
+                    RoutineDialog(
+                        initial = s.routines.getOrNull(i) ?: io.github.cst1.remindr.domain.Routine("", listOf(io.github.cst1.remindr.domain.RoutineStep("", 5))),
+                        onDismiss = { editingRoutine = null },
+                        onSave = { r ->
+                            set { st ->
+                                val list = if (i in st.routines.indices) st.routines.mapIndexed { j, old -> if (j == i) r else old } else st.routines + r
+                                st.copy(routines = if (r.afterWake) list.map { if (it !== r && it.afterWake && it.name != r.name) it.copy(afterWake = false) else it } else list)
+                            }
+                            editingRoutine = null
+                        },
+                    )
+                }
             }
             Tile {
                 io.github.cst1.remindr.ui.common.TileHeader("Look", androidx.compose.material.icons.Icons.Rounded.Palette, io.github.cst1.remindr.ui.common.PillTint.ROSE)
@@ -416,5 +464,59 @@ private fun QuickScheduleDialog(
             ) { Text("Save") }
         },
         dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun RoutineDialog(
+    initial: io.github.cst1.remindr.domain.Routine,
+    onDismiss: () -> Unit,
+    onSave: (io.github.cst1.remindr.domain.Routine) -> Unit,
+) {
+    var name by remember { mutableStateOf(initial.name) }
+    var afterWake by remember { mutableStateOf(initial.afterWake) }
+    val steps = remember { androidx.compose.runtime.mutableStateListOf(*initial.steps.map { it.title to it.minutes.toString() }.toTypedArray()) }
+    val valid = name.isNotBlank() && steps.any { it.first.isNotBlank() && (it.second.toIntOrNull() ?: 0) > 0 }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial.name.isBlank()) "New routine" else "Edit routine") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Offer it after the alarm", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    Switch(afterWake, { afterWake = it })
+                }
+                steps.forEachIndexed { i, (title, minutes) ->
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(title, { steps[i] = it to minutes }, label = { Text("Step ${i + 1}") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(
+                            minutes, { v -> steps[i] = title to v.filter(Char::isDigit).take(3) },
+                            label = { Text("min") }, singleLine = true, modifier = Modifier.width(72.dp),
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Number),
+                        )
+                        IconButton(onClick = { if (i > 0) steps.add(i - 1, steps.removeAt(i)) }, enabled = i > 0) {
+                            Icon(androidx.compose.material.icons.Icons.Rounded.KeyboardArrowUp, "Move up")
+                        }
+                        IconButton(onClick = { steps.removeAt(i) }, enabled = steps.size > 1) {
+                            Icon(androidx.compose.material.icons.Icons.Rounded.Close, "Remove step")
+                        }
+                    }
+                }
+                TextButton(onClick = { steps.add("" to "5") }) { Text("Add a step") }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = valid, onClick = {
+                onSave(
+                    io.github.cst1.remindr.domain.Routine(
+                        name.trim(),
+                        steps.mapNotNull { (t, m) -> m.toIntOrNull()?.takeIf { t.isNotBlank() && it > 0 }?.let { io.github.cst1.remindr.domain.RoutineStep(t.trim(), it.coerceAtMost(240)) } },
+                        afterWake,
+                    ),
+                )
+            }) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

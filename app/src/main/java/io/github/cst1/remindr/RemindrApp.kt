@@ -67,6 +67,7 @@ class AppContainer(val context: Context) {
     val advisor = Advisor(this)
     val focus = io.github.cst1.remindr.notify.FocusController(context, this)
     val wake = io.github.cst1.remindr.alarm.WakeAlarms(context, this)
+    val routines = io.github.cst1.remindr.notify.RoutineController(context, this)
 
     suspend fun parser() = QuickParser(dayFirst = settings.current().dayFirstDates)
 
@@ -95,6 +96,7 @@ class AppContainer(val context: Context) {
         scheduler.scheduleMorningBrief(settings.current().morningBrief)
         scheduler.scheduleAmnesty()
         wake.refresh()
+        routines.restore()
         nextUp.refresh()
         scheduler.scheduleWidgetTick(AgendaWidget.placed(context))
         CalendarWatch.ensure(context)

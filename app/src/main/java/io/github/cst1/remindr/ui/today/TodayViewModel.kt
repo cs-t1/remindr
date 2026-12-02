@@ -43,6 +43,8 @@ data class TodayState(
     val alarmsOn: Boolean = true,
     val warnings: List<String> = emptyList(),
     val brief: TodayBrief? = null,
+    val routines: List<io.github.cst1.remindr.domain.Routine> = emptyList(),
+    val routinesDone: Map<String, Long> = emptyMap(),
     val hermes: Boolean = false,
 )
 
@@ -67,6 +69,9 @@ class TodayViewModel(private val c: AppContainer) : ViewModel() {
     }
 
     val planningAlarm = c.wake.planningAlarm
+    val routineRun = c.routines.run
+
+    fun startRoutine(r: io.github.cst1.remindr.domain.Routine) = c.routines.start(r)
     val askingBrief = c.wake.asking
 
     fun askBrief() {
@@ -144,6 +149,8 @@ class TodayViewModel(private val c: AppContainer) : ViewModel() {
             alarm = c.wake.next(),
             alarmsOn = settings.wakeAlarms,
             brief = brief(),
+            routines = settings.routines,
+            routinesDone = settings.routines.mapNotNull { r -> c.routines.doneToday(r)?.let { r.name to it } }.toMap(),
             hermes = c.smart.hermesReady(settings),
             intakes = c.db.intakes().since(now.toLocalDate().atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli())
                 .groupBy { runCatching { io.github.cst1.remindr.domain.Intake.valueOf(it.kind) }.getOrNull() }
