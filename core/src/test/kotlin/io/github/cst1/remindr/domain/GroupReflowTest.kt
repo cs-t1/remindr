@@ -117,4 +117,37 @@ class GroupReflowTest {
         assertTrue(r.plan.placed.getValue(1).start >= h(15, 30))
         assertTrue(r.passed != null)
     }
+
+    @Test
+    fun aBehindMainCarriesItsTravelAndLeavesBlocksOnTopAlone() {
+        val main = Member(1, Span(h(9), h(17)), Flex.BACKGROUND, group = "o")
+        val legs = listOf(
+            Member(2, Span(h(8, 30), h(9)), Flex.ATTACHED, group = "o"),
+            Member(3, Span(h(17), h(17, 30)), Flex.ATTACHED, group = "o"),
+        )
+        val others = listOf(
+            Member(4, Span(h(11), h(11, 30)), Flex.FREE),
+            Member(5, Span(h(17, 30), h(18, 30)), Flex.FREE),
+        )
+        val c = GroupReflow.carry(main, legs, others, Edit.MOVE, 60)
+        assertTrue(c.ok)
+        assertEquals(Span(h(10), h(18)), c.main)
+        assertEquals(Span(h(9, 30), h(10)), c.placed[2])
+        assertEquals(Span(h(18), h(18, 30)), c.placed[3])
+        assertEquals(null, c.placed[4])
+        assertTrue(c.placed.getValue(5).end <= h(18) || c.placed.getValue(5).start >= h(18, 30))
+        val longer = GroupReflow.carry(main, legs, others, Edit.START, -60)
+        assertEquals(Span(h(8), h(17)), longer.main)
+        assertEquals(Span(h(7, 30), h(8)), longer.placed[2])
+        assertEquals(Span(h(17), h(17, 30)), longer.placed[3])
+    }
+
+    @Test
+    fun aBehindMainStopsWhenItsTravelHitsAFixedBlock() {
+        val main = Member(1, Span(h(9), h(17)), Flex.BACKGROUND, group = "o")
+        val legs = listOf(Member(3, Span(h(17), h(17, 30)), Flex.ATTACHED, group = "o"))
+        val c = GroupReflow.carry(main, legs, listOf(Member(4, Span(h(17, 30), h(18)), Flex.FIXED)), Edit.MOVE, 30)
+        assertFalse(c.ok)
+        assertEquals(4L, c.blocker)
+    }
 }

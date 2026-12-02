@@ -22,6 +22,10 @@ data class Plan(
 
 data class Reach(val plan: Plan, val delta: Int, val passed: Long?)
 
+data class Carry(val main: Span, val placed: Map<Long, Span>, val blocker: Long?, val refusal: Refusal?) {
+    val ok: Boolean get() = blocker == null
+}
+
 object GroupReflow {
     private fun Span.shift(by: Int) = Span(start + by, end + by)
 
@@ -110,5 +114,32 @@ object GroupReflow {
             k += Reflow.STEP
         }
         return Reach(p, delta, null)
+    }
+
+    fun carry(main: Member, legs: List<Member>, others: List<Member>, edit: Edit, delta: Int, dayStart: Int = 0, dayEnd: Int = Reflow.DAY, overlap: Boolean = false): Carry {
+        val was = main.span
+        val now = when (edit) {
+            Edit.MOVE -> was.shift(delta)
+            Edit.START -> Span(minOf(was.start + delta, was.end - Reflow.MIN_LENGTH), was.end)
+            Edit.END -> Span(was.start, maxOf(was.end + delta, was.start + Reflow.MIN_LENGTH))
+        }
+        val legSpans = legs.associate { l -> l.id to l.span.shift(if (l.span.start < was.start) now.start - was.start else now.end - was.end) }
+        if ((legSpans.values + now).any { it.start < dayStart || it.end > dayEnd }) return Carry(now, legSpans, main.id, Refusal.OUT_OF_DAY)
+        val current = others.associate { it.id to it.span }.toMutableMap()
+        if (!overlap) {
+            val placedLegs = mutableListOf<Span>()
+            legs.sortedBy { legSpans.getValue(it.id).start }.forEach { leg ->
+                val target = legSpans.getValue(leg.id)
+                val members = others.map { it.copy(span = current.getValue(it.id)) } +
+                    Member(leg.id, leg.span, Flex.FREE) +
+                    placedLegs.mapIndexed { k, w -> Member(Long.MIN_VALUE + k, w, Flex.FIXED) }
+                val p = plan(members, leg.id, Edit.MOVE, target.start - leg.span.start, dayStart, dayEnd)
+                if (!p.ok) return Carry(now, legSpans, p.blocker?.takeIf { b -> others.any { it.id == b } } ?: main.id, p.refusal)
+                p.placed.forEach { (id, span) -> if (id in current) current[id] = span }
+                placedLegs += target
+            }
+        }
+        val moved = current.filter { (id, span) -> others.first { it.id == id }.span != span }
+        return Carry(now, legSpans + moved, null, null)
     }
 }

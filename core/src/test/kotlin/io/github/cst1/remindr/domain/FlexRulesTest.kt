@@ -81,4 +81,14 @@ class FlexRulesTest {
         assertEquals("[energy: high]\nNotes", FlexMarker.write(d, null))
         assertNull(FlexMarker.read("plain"))
     }
+
+    @Test
+    fun sleepThatEndsTomorrowMovesOnlyWhenOvernightBlocksAreAllowed() {
+        val start = day.atTime(22, 0)
+        val end = day.plusDays(1).atTime(7, 0)
+        assertEquals(Flex.FIXED, FlexRules.classify("Sleep / wind down", null, start, end, day, now, false, false, false, false).flex)
+        val rule = FlexRules.classify("Sleep / wind down", null, start, end, day, now, false, false, false, false, overnight = true)
+        assertEquals(Flex.FLEXIBLE, rule.flex)
+        assertEquals("it started the day before", FlexRules.classify("Sleep", null, start, end, day.plusDays(1), now, false, false, false, false, overnight = true).why)
+    }
 }

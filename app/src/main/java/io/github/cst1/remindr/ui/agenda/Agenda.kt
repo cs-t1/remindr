@@ -3,6 +3,10 @@ package io.github.cst1.remindr.ui.agenda
 import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -36,6 +40,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -107,6 +112,20 @@ class AgendaViewModel(private val c: AppContainer) : ViewModel() {
 
     fun refresh() {
         pokes.tryEmit(Unit)
+    }
+
+    val reloading = MutableStateFlow(false)
+
+    fun reload() {
+        if (reloading.value) return
+        reloading.value = true
+        viewModelScope.launch {
+            c.calendar.requestSync()
+            refresh()
+            kotlinx.coroutines.delay(1_500)
+            refresh()
+            reloading.value = false
+        }
     }
 
     fun extend() {
@@ -252,9 +271,21 @@ fun AgendaList(vm: AgendaViewModel, modifier: Modifier = Modifier, onOpen: (Agen
         }
     }
 
+    val reloading by vm.reloading.collectAsStateWithLifecycle()
+    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    fun pick(m: Int) {
+        mode = m
+        val index = days.indexOfFirst { it.date == selected }.coerceAtLeast(0)
+        when (m) {
+            MODE_DAY -> scope.launch { dayPager.scrollToPage(index) }
+            MODE_THREE -> scope.launch { strip.scrollToItem(index) }
+            else -> pendingJump = selected
+        }
+    }
+    val full = header && !LocalDense.current.dense
     Column(modifier) {
-        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = if (header) 6.dp else 2.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (header && !LocalDense.current.dense) {
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = if (header) 6.dp else 2.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (full) {
                 Column(Modifier.weight(1f)) {
                     Text(
                         selected.format(DateTimeFormatter.ofPattern(if (mode == MODE_DAY) "EEE d MMM" else "MMM yyyy")),
@@ -273,28 +304,71 @@ fun AgendaList(vm: AgendaViewModel, modifier: Modifier = Modifier, onOpen: (Agen
                         )
                     }
                 }
+                androidx.compose.material3.IconButton(onClick = { query = if (query == null) "" else null }) {
+                    androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Search, contentDescription = "Search")
+                }
+                androidx.compose.material3.IconButton(onClick = vm::reload) {
+                    val turn = androidx.compose.animation.core.rememberInfiniteTransition(label = "reload")
+                    val angle by turn.animateFloat(0f, 360f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(800, easing = androidx.compose.animation.core.LinearEasing)), label = "angle")
+                    androidx.compose.material3.Icon(
+                        androidx.compose.material.icons.Icons.Rounded.Refresh, contentDescription = "Reload calendars",
+                        modifier = Modifier.graphicsLayer { rotationZ = if (reloading) angle else 0f },
+                    )
+                }
+                if (onAdd != null) {
+                    androidx.compose.material3.FilledTonalIconButton(onClick = onAdd) {
+                        androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Add, contentDescription = "New event")
+                    }
+                }
             } else {
                 Spacer(Modifier.weight(1f))
+                io.github.cst1.remindr.ui.common.ChoiceRow(listOf("Day", "3 days", "List"), mode, ::pick, Modifier.width(196.dp), compact = true)
             }
-            io.github.cst1.remindr.ui.common.ChoiceRow(
-                listOf("Day", "3 days", "List"), mode,
-                { m ->
-                    mode = m
-                    val index = days.indexOfFirst { it.date == selected }.coerceAtLeast(0)
-                    when (m) {
-                        MODE_DAY -> scope.launch { dayPager.scrollToPage(index) }
-                        MODE_THREE -> scope.launch { strip.scrollToItem(index) }
-                        else -> pendingJump = selected
+        }
+        if (full) {
+            io.github.cst1.remindr.ui.common.ChoiceRow(listOf("Day", "3 days", "List"), mode, ::pick, Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 6.dp), compact = true)
+        }
+        query?.let { q ->
+            androidx.compose.material3.OutlinedTextField(
+                value = q,
+                onValueChange = { query = it },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 6.dp),
+                placeholder = { Text("Search events") },
+                singleLine = true,
+                leadingIcon = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Search, contentDescription = null) },
+                trailingIcon = {
+                    androidx.compose.material3.IconButton(onClick = { query = null }) {
+                        androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Close, contentDescription = "Close search")
                     }
                 },
-                Modifier.width(196.dp),
-                compact = true,
+                shape = CircleShape,
             )
-            if (onAdd != null && !LocalDense.current.dense) {
-                Spacer(Modifier.width(8.dp))
-                androidx.compose.material3.FilledTonalIconButton(onClick = onAdd) {
-                    androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Add, contentDescription = "New event")
+            if (q.isNotBlank()) {
+                val hits = days.flatMap { d -> d.items.filterIsInstance<AgendaItem.Event>().filter { it.start.toLocalDate() == d.date || d == days.first() } }
+                    .distinctBy { it.key }
+                    .filter { e -> listOfNotNull(e.title, e.event.location, e.event.description).any { it.contains(q.trim(), ignoreCase = true) } }
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    item(key = "count") {
+                        Text(
+                            if (hits.isEmpty()) "Nothing matches “${q.trim()}”" else "${hits.size} match${if (hits.size == 1) "" else "es"}",
+                            style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 4.dp, bottom = 2.dp),
+                        )
+                    }
+                    var lastDate: LocalDate? = null
+                    hits.forEach { e ->
+                        val date = e.start.toLocalDate()
+                        if (date != lastDate) {
+                            lastDate = date
+                            item(key = "sh$date") { DayHeader(date) }
+                        }
+                        item(key = "s${e.key}") { SoftCard(e, onClick = { onOpen(e) }) }
+                    }
                 }
+                return@Column
             }
         }
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {

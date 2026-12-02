@@ -46,7 +46,7 @@ object FlexRules {
         TitleRule(rx("""lunch|d[ée]jeuner|\bd[ée]j\b"""), "a meal", Span(t(11, 30), t(14, 30)), 30),
         TitleRule(rx("""dinner|d[îi]ner|souper"""), "a meal", Span(t(18, 30), t(21, 30)), 30),
         TitleRule(rx("""\bnap\b|sieste"""), "a nap", Span(t(12), t(17)), 15),
-        TitleRule(rx("""sleep|bedtime|\bbed\b|coucher|dodo|wind[- ]?down"""), "sleep", Span(t(20, 30), Reflow.DAY), 15),
+        TitleRule(rx("""sleep|bedtime|\bbed\b|coucher|dodo|wind[- ]?down"""), "sleep", Span(t(20, 30), Reflow.DAY + t(12)), 15),
     )
 
     private val clock = { m: Int -> "%02d:%02d".format(m / 60 % 24, m % 60) }
@@ -79,12 +79,14 @@ object FlexRules {
         call: Boolean,
         readOnly: Boolean,
         canSplit: Boolean = true,
+        overnight: Boolean = false,
     ): FlexRule {
         if (isBackground(description)) return FlexRule(Flex.BACKGROUND, Limits(), "it's tagged background, so other blocks can sit on top of it")
         if (readOnly) return FlexRule(Flex.FIXED, Limits(), "it's in a read-only calendar", locked = true)
         if (withPeople) return FlexRule(Flex.FIXED, Limits(), "it involves other people", locked = true)
         if (recurring && !canSplit) return FlexRule(Flex.FIXED, Limits(), "it repeats in a calendar that isn't synced, where one day can't be moved on its own", locked = true)
-        if (start.toLocalDate() != day || end.isAfter(day.plusDays(1).atStartOfDay())) return FlexRule(Flex.FIXED, Limits(), "it spans more than this day", locked = true)
+        if (start.toLocalDate() != day) return FlexRule(Flex.FIXED, Limits(), "it started the day before", locked = true)
+        if (end.isAfter(day.plusDays(1).atStartOfDay()) && (!overnight || !end.isBefore(start.plusDays(1)))) return FlexRule(Flex.FIXED, Limits(), "it spans more than this day", locked = true)
         if (GroupMarker.read(description)?.secondary == true) return FlexRule(Flex.ATTACHED, Limits(), "it's part of a group and moves with its main block")
         val length = java.time.Duration.between(start, end).toMinutes().toInt()
         val byTitle = titles.firstOrNull { it.pattern.containsMatchIn(title) }

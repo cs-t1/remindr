@@ -26,6 +26,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.derivedStateOf
@@ -121,7 +122,7 @@ fun DayGridPager(
 ) {
     val grid = rememberGrid(span)
     HorizontalPager(state = pager, modifier = modifier, beyondViewportPageCount = 1) { page ->
-        ThreeDay(days.drop(page).take(span), grid, onOpen = onOpen, onMore = onMore, extras = extras.takeIf { span == 1 }, onFit = onFit, onLegend = onLegend, edit = edit)
+        ThreeDay(days.drop(page).take(span), grid, onOpen = onOpen, onMore = onMore, extras = extras.takeIf { span == 1 }, onFit = onFit, onLegend = onLegend, edit = edit, after = days.getOrNull(page + span))
     }
 }
 
@@ -218,7 +219,7 @@ fun DayStrip(
                 flingBehavior = androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior(state, androidx.compose.foundation.gestures.snapping.SnapPosition.Start),
                 modifier = Modifier.fillMaxSize(),
             ) {
-                items(days, key = { it.date.toString() }) { day ->
+                itemsIndexed(days, key = { _, d -> d.date.toString() }) { i, day ->
                     val isToday = day.date == today
                     Column(Modifier.width(column).fillMaxHeight()) {
                         Row(Modifier.height(headerHeight).fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -247,7 +248,7 @@ fun DayStrip(
                         HorizontalDivider(Modifier.padding(top = 6.dp))
                         Box(Modifier.fillMaxSize().clipToBounds()) {
                             Box(Modifier.fillMaxWidth().wrapContentHeight(Alignment.Top, unbounded = true).offset { IntOffset(0, -grid.offset().roundToInt()) }) {
-                                DayColumn(day, grid.hourHeight, isToday = isToday, now = now, onOpen = onOpen, onMore = onMore, modifier = Modifier.fillMaxWidth(), edit = edit)
+                                DayColumn(day, grid.hourHeight, isToday = isToday, now = now, onOpen = onOpen, onMore = onMore, modifier = Modifier.fillMaxWidth(), edit = edit, next = days.getOrNull(i + 1))
                             }
                         }
                     }
@@ -277,6 +278,7 @@ private fun ThreeDay(
     onFit: (GapSuggestion) -> Unit,
     onLegend: () -> Unit,
     edit: GridEdit? = null,
+    after: AgendaDay? = null,
 ) {
     val today = LocalDate.now()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -344,7 +346,7 @@ private fun ThreeDay(
                         }
                     }
                 }
-                window.forEach { day ->
+                window.forEachIndexed { i, day ->
                     val suggestions = if (extras == null || day.date.isAfter(today.plusDays(1))) emptyList() else remember(day, extras, now / 300_000) {
                         val busy = day.items.mapNotNull { item ->
                             val start = item.start ?: return@mapNotNull null
@@ -357,7 +359,7 @@ private fun ThreeDay(
                     }
                     DayColumn(
                         day, hourHeight, isToday = day.date == today, now = now, onOpen = onOpen, onMore = onMore, modifier = Modifier.weight(1f),
-                        rich = extras != null, suggestions = suggestions, onFit = onFit, edit = edit,
+                        rich = extras != null, suggestions = suggestions, onFit = onFit, edit = edit, next = window.getOrNull(i + 1) ?: after,
                     )
                 }
             }
@@ -381,7 +383,7 @@ private fun Chip(item: AgendaItem, onOpen: (AgendaItem) -> Unit) {
     )
 }
 
-private data class Placed(val item: AgendaItem, val startMin: Int, val endMin: Int, var lane: Int = 0, var lanes: Int = 1) {
+private data class Placed(val item: AgendaItem, val startMin: Int, val endMin: Int, var lane: Int = 0, var lanes: Int = 1, val trueStart: Int = startMin, val trueEnd: Int = endMin) {
     val short: Boolean get() = endMin - startMin < SHORT_MINUTES
     val background: Boolean = (item as? AgendaItem.Event)?.let { FlexRules.isBackground(it.event.description) } == true
 }
@@ -399,7 +401,8 @@ private fun layout(day: AgendaDay): List<Placed> {
             is AgendaItem.Reminder -> start.plusMinutes(item.reminder.durationMinutes.toLong().coerceAtLeast(20))
         }
         val e = if (endTime.toLocalDate().isAfter(day.date)) 24 * 60 else endTime.hour * 60 + endTime.minute
-        Placed(item, s, e.coerceAtLeast(s + 5))
+        val dayStart = day.date.atStartOfDay()
+        Placed(item, s, e.coerceAtLeast(s + 5), trueStart = Duration.between(dayStart, start).toMinutes().toInt(), trueEnd = Duration.between(dayStart, endTime).toMinutes().toInt().coerceAtLeast(s + 5))
     }.sortedWith(compareBy({ it.startMin }, { -it.endMin }))
     val groups = mutableListOf<MutableList<Placed>>()
     var groupEnd = -1
@@ -457,6 +460,7 @@ private fun DayColumn(
     suggestions: List<GapSuggestion> = emptyList(),
     onFit: (GapSuggestion) -> Unit = {},
     edit: GridEdit? = null,
+    next: AgendaDay? = null,
 ) {
     val outline = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
     val placed = remember(day) { layout(day) }
@@ -464,48 +468,117 @@ private fun DayColumn(
     val hourPx = with(density) { hourHeight.toPx() }
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val clockNow = LocalDateTime.now()
-    val rules = placed.map { p ->
-        (p.item as? AgendaItem.Event)?.let { e ->
+    val events = placed.map { it.item as? AgendaItem.Event }
+    val rules = placed.mapIndexed { i, p ->
+        events[i]?.let { e ->
             FlexRules.classify(
                 e.title, e.event.description, e.start, e.end, day.date, clockNow,
                 recurring = e.event.recurring, withPeople = e.event.guests || e.event.invited, call = e.meet != null, readOnly = !e.event.writable,
-                canSplit = e.event.synced,
+                canSplit = e.event.synced, overnight = true,
             )
         }
     }
+    val tags = events.map { e -> e?.let { GroupMarker.read(it.event.description) } }
+    fun canCarry(i: Int): Boolean {
+        val p = placed[i]
+        val e = events[i] ?: return false
+        return p.background && !e.allDay && p.trueStart >= 0 && p.trueEnd - p.trueStart < 24 * 60
+    }
+    val behindMains = placed.indices.filter { canCarry(it) && tags[it]?.secondary != true }
+    fun mainOf(i: Int): Int? {
+        if (i in behindMains) return i
+        val tag = tags[i] ?: return null
+        if (!tag.secondary) return null
+        return behindMains.firstOrNull { m -> tags[m]?.id == tag.id }
+    }
     val members = placed.mapIndexedNotNull { i, p ->
-        val e = p.item as? AgendaItem.Event ?: return@mapIndexedNotNull null
+        val e = events[i] ?: return@mapIndexedNotNull null
         if (p.short || p.background || e.allDay || e.event.declined) return@mapIndexedNotNull null
         val rule = rules[i]!!
-        Member(i.toLong(), Span(p.startMin, p.endMin), rule.flex, rule.limits, GroupMarker.read(e.event.description)?.id)
+        val leg = mainOf(i) != null
+        Member(i.toLong(), Span(p.trueStart, p.trueEnd), if (leg) Flex.FIXED else rule.flex, if (leg) io.github.cst1.remindr.domain.Limits() else rule.limits, if (leg) null else tags[i]?.id)
     }
-    val slots = members.map { Slot(it.id, it.span, it.flex, it.limits) }
+    val horizon = (members.maxOfOrNull { it.span.end } ?: Reflow.DAY).coerceIn(Reflow.DAY, Reflow.DAY + 12 * 60)
+    val walls = if (horizon <= Reflow.DAY || next == null) emptyList() else next.items.mapIndexedNotNull { j, item ->
+        val e = item as? AgendaItem.Event ?: return@mapIndexedNotNull null
+        if (e.allDay || e.event.declined || !e.start.toLocalDate().isAfter(day.date)) return@mapIndexedNotNull null
+        val s = Duration.between(day.date.atStartOfDay(), e.start).toMinutes().toInt()
+        if (s >= horizon) return@mapIndexedNotNull null
+        Member(WALL + j, Span(s, Duration.between(day.date.atStartOfDay(), e.end).toMinutes().toInt()), Flex.FIXED) to e.title
+    }
+    val all = members + walls.map { it.first }
+    fun titleOf(id: Long): String = if (id >= WALL) walls.firstOrNull { it.first.id == id }?.second.orEmpty() else placed[id.toInt()].item.title
+    fun whyOf(id: Long): String? = when {
+        id >= WALL -> "it's the next morning"
+        mainOf(id.toInt()).let { it != null && it != id.toInt() } -> "it's travel for ${placed[mainOf(id.toInt())!!].item.title}, drag that instead"
+        else -> rules[id.toInt()]?.why
+    }
+    val slots = all.map { Slot(it.id, it.span, it.flex, it.limits) }
     var selected by remember(day) { mutableStateOf<Long?>(null) }
     var drag by remember(day) { mutableStateOf<Drag?>(null) }
+    val live = remember(day) { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    var overlap by remember(day) { mutableStateOf(false) }
     var held by remember(day) { mutableStateOf<Map<Long, Span>?>(null) }
-    fun planFor(d: Drag): Plan = GroupReflow.reach(
-        members, d.id,
-        when (d.mode) {
-            DragMode.MOVE -> Edit.MOVE
-            DragMode.TOP -> Edit.START
-            DragMode.BOTTOM -> Edit.END
-        },
-        Reflow.snap(d.dy / hourPx * 60.0),
-    ).plan
-    val preview = drag?.let(::planFor)
-    val limitHit = preview?.limit
-    val lifted = drag?.let { d -> GroupReflow.groupOf(members, d.id).map { it.id }.toSet() }.orEmpty()
+    fun editOf(mode: DragMode) = when (mode) {
+        DragMode.MOVE -> Edit.MOVE
+        DragMode.TOP -> Edit.START
+        DragMode.BOTTOM -> Edit.END
+    }
+    fun planFor(d: Drag): Preview {
+        val main = mainOf(d.id.toInt())
+        if (main != null) {
+            val p = placed[main]
+            val group = tags[main]?.id
+            val own = setOf(main.toLong()) + (if (group == null) emptySet() else members.filter { tags[it.id.toInt()]?.id == group && it.id != main.toLong() }.map { it.id })
+            if (d.id != main.toLong() && d.mode != DragMode.MOVE) {
+                return Preview(emptyMap(), false, d.id, "${placed[d.id.toInt()].item.title} follows ${p.item.title}: resize that instead", main.toLong(), own)
+            }
+            val legs = members.filter { it.id in own && it.id != main.toLong() }
+            val c = GroupReflow.carry(Member(main.toLong(), Span(p.trueStart, p.trueEnd), Flex.BACKGROUND), legs, all.filter { it.id !in own }, editOf(d.mode), d.step, dayEnd = horizon, overlap = overlap)
+            val placedSpans = c.placed + (main.toLong() to c.main)
+            if (!c.ok) {
+                val b = c.blocker!!
+                val note = if (b == main.toLong()) "That would leave the day" else "No room: ${titleOf(b)} ${if (slots.firstOrNull { it.id == b }?.movable == false) "stays put: ${whyOf(b)}" else "can't move out of the way"}"
+                return Preview(placedSpans, false, b, note, main.toLong(), own)
+            }
+            return Preview(placedSpans, true, null, if (overlap) "overlapping" else null, main.toLong(), own)
+        }
+        val ownMembers = GroupReflow.groupOf(all, d.id)
+        val own = ownMembers.map { it.id }.toSet()
+        val reach = Span(ownMembers.minOf { it.span.start }, ownMembers.maxOf { it.span.end })
+        val pool = if (overlap) ownMembers else all.filter { it.id in own || it.flex != Flex.FIXED || !it.span.overlaps(reach) }
+        val r = GroupReflow.reach(pool, d.id, editOf(d.mode), d.step, dayEnd = horizon)
+        val note = when {
+            !r.plan.ok -> refusal(r.plan, d.id, slots, ::titleOf, ::whyOf)
+            overlap -> "overlapping"
+            r.passed != null -> "jumps past ${titleOf(r.passed!!)}"
+            else -> limitNote(r.plan.limit)
+        }
+        return Preview(r.plan.placed, r.plan.ok, r.plan.blocker, note, r.plan.lead, own)
+    }
+    val preview = drag?.let { d -> remember(d, overlap, day) { planFor(d) } }
     LaunchedEffect(preview?.placed?.get(preview.lead)) { if (preview != null) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove) }
     val positions: Map<Long, Span> = preview?.placed ?: held.orEmpty()
+    fun startDrag(id: Long, mode: DragMode) {
+        live.floatValue = 0f
+        overlap = false
+        drag = Drag(id, mode, 0)
+    }
+    fun dragBy(dy: Float) {
+        live.floatValue += dy
+        val step = Reflow.snap(live.floatValue / hourPx * 60.0)
+        drag?.let { if (it.step != step) drag = it.copy(step = step) }
+    }
     fun commit() {
         val d = drag ?: return
-        drag = null
         val plan = planFor(d)
+        drag = null
+        live.floatValue = 0f
         if (!plan.ok) {
-            edit?.onRefuse?.invoke(refusal(plan, d.id, slots, placed, rules))
+            plan.note?.let { edit?.onRefuse?.invoke(it) }
             return
         }
-        val changed = plan.placed.entries.filter { (id, span) -> members.first { it.id == id }.span != span }
+        val changed = plan.placed.entries.filter { (id, span) -> id < WALL && placed[id.toInt()].let { Span(it.trueStart, it.trueEnd) } != span }
             .sortedBy { if (it.key == plan.lead) 0 else 1 }
         if (changed.isEmpty()) return
         held = plan.placed
@@ -523,18 +596,44 @@ private fun DayColumn(
             Box(Modifier.offset(y = hourHeight * h).fillMaxWidth().height(1.dp).background(outline))
         }
         val colWidth = maxWidth
+        val moving = drag?.mode == DragMode.MOVE
+        if (moving && preview != null) {
+            val ghost = if (preview.ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+            preview.own.forEach { id ->
+                val span = preview.placed[id] ?: return@forEach
+                val top = hourHeight * (span.start.coerceAtLeast(0) / 60f)
+                val height = hourHeight * ((span.end.coerceAtMost(24 * 60) - span.start.coerceAtLeast(0)).coerceAtLeast(10) / 60f)
+                Box(
+                    Modifier.offset(y = top).fillMaxWidth().height(height).padding(horizontal = 2.dp, vertical = 1.dp)
+                        .zIndex(1f)
+                        .clip(RoundedCornerShape(if (rich) 14.dp else 8.dp))
+                        .background(ghost.copy(alpha = 0.10f))
+                        .drawBehind {
+                            drawRoundRect(
+                                color = ghost,
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius((if (rich) 14.dp else 8.dp).toPx()),
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(
+                                    width = 1.5.dp.toPx(),
+                                    pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx())),
+                                ),
+                            )
+                        },
+                )
+            }
+        }
         placed.forEachIndexed { index, p ->
             if (p.short) return@forEachIndexed
             key(index) {
             val id = index.toLong()
             val slot = slots.firstOrNull { it.id == id }
-            val span = positions[id] ?: Span(p.startMin, p.endMin)
-            val active = id in lifted
+            val active = preview != null && id in preview.own
+            val follows = active && moving
+            val span = if (follows) Span(p.trueStart, p.trueEnd) else positions[id] ?: Span(p.trueStart, p.trueEnd)
             val invalid = active && preview?.ok == false
-            val startMin by androidx.compose.animation.core.animateFloatAsState(span.start.toFloat(), label = "start")
-            val lengthMin by androidx.compose.animation.core.animateFloatAsState(span.length.toFloat(), label = "length")
-            val top = hourHeight * (startMin / 60f)
-            val height = hourHeight * (lengthMin / 60f)
+            val startMin by androidx.compose.animation.core.animateFloatAsState(span.start.coerceAtLeast(0).toFloat(), label = "start")
+            val lengthMin by androidx.compose.animation.core.animateFloatAsState((span.end.coerceAtMost(24 * 60) - span.start.coerceAtLeast(0)).coerceAtLeast(5).toFloat(), label = "length")
+            val top = hourHeight * ((if (follows) span.start.coerceAtLeast(0).toFloat() else startMin) / 60f)
+            val height = hourHeight * ((if (follows) (span.end.coerceAtMost(24 * 60) - span.start.coerceAtLeast(0)).coerceAtLeast(5).toFloat() else lengthMin) / 60f)
             val focus = active || selected == id
             val lanes = if (focus || p.background) 1 else p.lanes
             val lane = if (focus || p.background) 0 else p.lane
@@ -543,16 +642,19 @@ private fun DayColumn(
                 is AgendaItem.Event -> calendarTint(it.event.color).let { t -> t.container to t.content }
                 is AgendaItem.Reminder -> energyTint(it.energy).let { t -> t.container to t.content }
             }
-            val bg = if (invalid) MaterialTheme.colorScheme.errorContainer else if (p.background) bg0.copy(alpha = 0.45f) else bg0
+            val bg = if (invalid) MaterialTheme.colorScheme.errorContainer else if (p.background) bg0.copy(alpha = if (active) 0.55f else 0.45f) else bg0
             val fg = if (invalid) MaterialTheme.colorScheme.onErrorContainer else fg0
-            val lifted = if (focus) Modifier.zIndex(2f).shadow(8.dp, RoundedCornerShape(14.dp)) else if (p.background) Modifier.zIndex(-1f) else Modifier
-            val editable = edit != null && slot != null
+            val lifted = if (follows) Modifier.zIndex(3f).shadow(10.dp, RoundedCornerShape(14.dp)) else if (focus) Modifier.zIndex(2f).shadow(8.dp, RoundedCornerShape(14.dp)) else if (p.background) Modifier.zIndex(-1f) else Modifier
+            val follow = if (follows) Modifier.offset { IntOffset(0, live.floatValue.roundToInt()) } else Modifier
+            val carry = canCarry(index) && tags[index]?.secondary != true
+            val movable = carry || slot?.movable == true
+            val editable = edit != null && (slot != null || carry)
             val gestures = when {
                 !editable -> Modifier
-                !slot!!.movable -> Modifier.pointerInput(day, id) {
+                !movable -> Modifier.pointerInput(day, id) {
                     detectTapGestures(
                         onTap = { onOpen(p.item) },
-                        onLongPress = { edit!!.onRefuse("${p.item.title} stays put: ${rules[index]?.why}.") },
+                        onLongPress = { edit!!.onRefuse("${p.item.title} stays put: ${whyOf(id)}.") },
                     )
                 }
                 else -> Modifier.pointerInput(day, id, "hold") {
@@ -560,36 +662,48 @@ private fun DayColumn(
                         onDragStart = {
                             haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                             selected = id
-                            drag = Drag(id, DragMode.MOVE, 0f)
+                            startDrag(id, DragMode.MOVE)
                         },
-                        onDrag = { change, amount -> change.consume(); drag = drag?.let { it.copy(dy = it.dy + amount.y) } },
+                        onDrag = { change, amount -> change.consume(); dragBy(amount.y) },
                         onDragEnd = { commit() },
-                        onDragCancel = { drag = null },
+                        onDragCancel = { drag = null; live.floatValue = 0f },
                     )
                 }
             }
             val tap = when {
                 !editable -> Modifier.clickable { onOpen(p.item) }
-                slot!!.movable -> Modifier.clickable { if (selected == id) selected = null else onOpen(p.item) }
+                movable -> Modifier.clickable { if (selected == id) selected = null else onOpen(p.item) }
                 else -> Modifier
             }
             val label = if (focus) {
-                "${day.date.atStartOfDay().plusMinutes(span.start.toLong()).format(timeFormat)} – ${day.date.atStartOfDay().plusMinutes(span.end.toLong()).format(timeFormat)}" +
-                    (if (active && id == preview?.lead) limitNote(limitHit) else null)?.let { " · $it" }.orEmpty()
+                val shown = positions[id] ?: span
+                "${day.date.atStartOfDay().plusMinutes(shown.start.toLong()).format(timeFormat)} – ${day.date.atStartOfDay().plusMinutes(shown.end.toLong()).format(timeFormat)}" +
+                    (if (active && id == preview?.lead) preview.note else null)?.let { " · $it" }.orEmpty()
             } else {
                 null
             }
-            if (selected == id && drag?.mode != DragMode.MOVE && slot?.flex != Flex.ATTACHED) {
+            if (follows && id == preview?.lead) {
+                Text(
+                    if (overlap) "Overlapping · tap to push" else "Tap to overlap",
+                    modifier = Modifier.offset(x = colWidth / 2 - 60.dp, y = top - 34.dp).then(follow).zIndex(4f).width(120.dp)
+                        .clip(CircleShape).background(if (overlap) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.inverseSurface)
+                        .clickable { overlap = !overlap }.padding(vertical = 5.dp),
+                    color = if (overlap) MaterialTheme.colorScheme.onTertiary else MaterialTheme.colorScheme.inverseOnSurface,
+                    style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+            }
+            if (selected == id && drag?.mode != DragMode.MOVE && slot?.flex != Flex.ATTACHED && mainOf(index).let { it == null || it == index } && movable) {
                 listOf(DragMode.TOP, DragMode.BOTTOM).forEach { mode ->
                     val y = if (mode == DragMode.TOP) top - 12.dp else top + maxOf(height, 24.dp) - 12.dp
                     Box(
                         Modifier.offset(x = colWidth / 2 - 28.dp, y = y).width(56.dp).height(24.dp).zIndex(3f)
                             .pointerInput(day, id, mode) {
                                 detectVerticalDragGestures(
-                                    onDragStart = { drag = Drag(id, mode, 0f) },
-                                    onVerticalDrag = { change, amount -> change.consume(); drag = drag?.let { it.copy(dy = it.dy + amount) } },
+                                    onDragStart = { startDrag(id, mode) },
+                                    onVerticalDrag = { change, amount -> change.consume(); dragBy(amount) },
                                     onDragEnd = { commit() },
-                                    onDragCancel = { drag = null },
+                                    onDragCancel = { drag = null; live.floatValue = 0f },
                                 )
                             },
                         contentAlignment = Alignment.Center,
@@ -604,9 +718,9 @@ private fun DayColumn(
                 val shown = maxOf(height, 24.dp)
                 val tall = shown >= 44.dp
                 Row(
-                    Modifier.offset(x = width * lane, y = top).width(width).height(shown).padding(horizontal = 2.dp, vertical = 1.dp)
+                    Modifier.offset(x = width * lane, y = top).then(follow).width(width).height(shown).padding(horizontal = 2.dp, vertical = 1.dp)
                         .then(lifted)
-                        .clip(RoundedCornerShape(14.dp)).background(bg.copy(alpha = if (declined) 0.45f else 1f))
+                        .clip(RoundedCornerShape(14.dp)).background(bg.copy(alpha = if (declined) 0.45f else bg.alpha))
                         .then(tap).then(gestures)
                         .padding(horizontal = 10.dp, vertical = if (tall) 7.dp else 0.dp),
                     verticalAlignment = if (tall) Alignment.Top else Alignment.CenterVertically,
@@ -638,7 +752,7 @@ private fun DayColumn(
                 }
             } else {
             Column(
-                Modifier.offset(x = width * lane, y = top).width(width).height(height).padding(1.dp)
+                Modifier.offset(x = width * lane, y = top).then(follow).width(width).height(height).padding(1.dp)
                     .then(lifted)
                     .clip(RoundedCornerShape(8.dp)).background(bg)
                     .then(tap).then(gestures)
@@ -734,7 +848,18 @@ data class Moved(val event: AgendaItem.Event, val start: LocalDateTime, val end:
 
 private enum class DragMode { MOVE, TOP, BOTTOM }
 
-private data class Drag(val id: Long, val mode: DragMode, val dy: Float)
+private data class Drag(val id: Long, val mode: DragMode, val step: Int)
+
+private data class Preview(
+    val placed: Map<Long, Span>,
+    val ok: Boolean,
+    val blocker: Long?,
+    val note: String?,
+    val lead: Long,
+    val own: Set<Long>,
+)
+
+private const val WALL = 100_000L
 
 private fun limitNote(limit: Limit?): String? = when (limit) {
     Limit.WINDOW_START -> "earliest it can be"
@@ -745,17 +870,17 @@ private fun limitNote(limit: Limit?): String? = when (limit) {
     null -> null
 }
 
-private fun refusal(r: Plan, held: Long, slots: List<Slot>, placed: List<Placed>, rules: List<FlexRule?>): String {
+private fun refusal(r: Plan, held: Long, slots: List<Slot>, title: (Long) -> String, why: (Long) -> String?): String {
     val blocker = r.blocker!!
-    val title = placed[blocker.toInt()].item.title
+    val name = title(blocker)
     val limits = slots.firstOrNull { it.id == blocker }?.limits
     val clock = { m: Int -> "%02d:%02d".format(m / 60 % 24, m % 60) }
     return when (r.refusal) {
-        Refusal.WALL -> "$title stays put: ${rules[blocker.toInt()]?.why}"
-        Refusal.OUT_OF_DAY -> if (blocker == held || blocker == r.lead) "That would leave the day" else "No room: $title would be pushed out of the day"
-        Refusal.WINDOW -> "No room: $title has to stay between ${limits?.window?.let { clock(it.start) }} and ${limits?.window?.let { clock(it.end) }}"
-        Refusal.DRIFT -> "No room: $title can only move ${limits?.maxShift?.let { if (it % 60 == 0) "${it / 60} h" else "$it min" }}"
-        Refusal.ATTACHED -> "$title follows ${placed[r.lead.toInt()].item.title}: resize that instead"
+        Refusal.WALL -> "$name stays put: ${why(blocker)}"
+        Refusal.OUT_OF_DAY -> if (blocker == held || blocker == r.lead) "That would leave the day" else "No room: $name would be pushed out of the day"
+        Refusal.WINDOW -> "No room: $name has to stay between ${limits?.window?.let { clock(it.start) }} and ${limits?.window?.let { clock(it.end) }}"
+        Refusal.DRIFT -> "No room: $name can only move ${limits?.maxShift?.let { if (it % 60 == 0) "${it / 60} h" else "$it min" }}"
+        Refusal.ATTACHED -> "$name follows ${title(r.lead)}: resize that instead"
         null -> "That doesn't fit"
     }
 }

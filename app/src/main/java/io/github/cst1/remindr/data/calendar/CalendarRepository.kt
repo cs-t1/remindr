@@ -120,6 +120,18 @@ class CalendarRepository(private val context: Context) {
         } ?: emptyList()
     }
 
+    suspend fun requestSync() = withContext(Dispatchers.IO) {
+        calendars().map { it.account to it.accountType }.distinct()
+            .filter { (name, type) -> name.isNotBlank() && type != CalendarContract.ACCOUNT_TYPE_LOCAL }
+            .forEach { (name, type) ->
+                val extras = android.os.Bundle().apply {
+                    putBoolean(android.content.ContentResolver.SYNC_EXTRAS_MANUAL, true)
+                    putBoolean(android.content.ContentResolver.SYNC_EXTRAS_EXPEDITED, true)
+                }
+                runCatching { android.content.ContentResolver.requestSync(android.accounts.Account(name, type), CalendarContract.AUTHORITY, extras) }
+            }
+    }
+
     suspend fun resolve(name: String?, tags: List<String> = emptyList(), fallback: Long? = null): Long? {
         val writable = calendars().filter { it.writable && it.visible }
         if (writable.isEmpty()) return null
