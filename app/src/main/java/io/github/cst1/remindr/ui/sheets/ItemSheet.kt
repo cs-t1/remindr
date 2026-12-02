@@ -285,7 +285,7 @@ private fun EventDetail(item: AgendaItem.Event, onDone: () -> Unit) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     e.description?.let { d ->
-        val clean = io.github.cst1.remindr.domain.MeetLink.stripInvite(io.github.cst1.remindr.domain.EnergyMarker.write(d, null))
+        val clean = io.github.cst1.remindr.domain.MeetLink.stripInvite(io.github.cst1.remindr.domain.FlexMarker.write(io.github.cst1.remindr.domain.EnergyMarker.write(d, null), null))
         if (!clean.isNullOrBlank()) Text(clean, style = MaterialTheme.typography.bodyMedium)
     }
     if (e.invited) {
@@ -318,6 +318,28 @@ private fun EventDetail(item: AgendaItem.Event, onDone: () -> Unit) {
         if (e.writable) scope.launch { c.calendar.setEnergy(e.eventId, new) }
     }, Modifier.fillMaxWidth())
     if (!e.writable) Text("This calendar is read-only, so the energy tag stays on this phone.", style = MaterialTheme.typography.bodySmall)
+    if (!e.allDay) {
+        var marker by remember { mutableStateOf(io.github.cst1.remindr.domain.FlexMarker.read(e.description)) }
+        val desc = io.github.cst1.remindr.domain.FlexMarker.write(e.description, marker)
+        val rule = io.github.cst1.remindr.domain.FlexRules.classify(
+            e.title, desc, item.start, item.end, item.start.toLocalDate(), LocalDateTime.now(),
+            recurring = e.recurring, withPeople = e.guests || e.invited, call = item.meet != null, readOnly = !e.writable, canSplit = e.synced,
+        )
+        Text("When you drag things around", style = MaterialTheme.typography.labelLarge)
+        if (!rule.locked) {
+            val kinds = listOf(null, io.github.cst1.remindr.domain.Flex.FIXED, io.github.cst1.remindr.domain.Flex.FLEXIBLE, io.github.cst1.remindr.domain.Flex.FREE, io.github.cst1.remindr.domain.Flex.BACKGROUND)
+            io.github.cst1.remindr.ui.common.ChoiceRow(listOf("Auto", "Fixed", "Flex", "Free", "Behind"), kinds.indexOf(marker), { i ->
+                marker = kinds[i]
+                scope.launch { c.calendar.setFlex(e.eventId, kinds[i]) }
+            }, compact = true)
+        }
+        Text(
+            (if (rule.locked) "Always fixed: " + rule.why.replaceFirstChar { it.uppercase() } else io.github.cst1.remindr.domain.FlexRules.describe(rule)) + "." +
+                if (e.recurring && !rule.locked && marker != null) " Applies to every occurrence." else "",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
     if (!e.allDay && item.end.isAfter(LocalDateTime.now())) {
         val openFocus = io.github.cst1.remindr.ui.focus.LocalOpenFocus.current
         FilledTonalButton(onClick = {

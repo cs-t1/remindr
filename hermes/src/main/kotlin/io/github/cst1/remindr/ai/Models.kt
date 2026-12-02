@@ -63,6 +63,8 @@ class AdviceItem {
     var reason: String = ""
     @JsonPropertyDescription("For add_block and bedtime: which listed calendar to write it to, or empty")
     var calendar: String = ""
+    @JsonPropertyDescription("For add_block: fixed, flexible, free or background, for how the block behaves when the day is rearranged; or empty")
+    var flex: String = ""
 }
 
 class AdviceOut {

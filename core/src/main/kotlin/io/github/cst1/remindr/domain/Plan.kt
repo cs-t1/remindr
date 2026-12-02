@@ -95,6 +95,7 @@ data class Proposal(
     val reason: String,
     val blockType: String? = null,
     val calendar: String? = null,
+    val flex: Flex? = null,
 )
 
 data class DayAdvice(val summary: String, val proposals: List<Proposal>)

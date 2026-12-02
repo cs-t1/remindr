@@ -158,6 +158,7 @@ class SmartService(private val secrets: SecretStore) {
                 reason = item.reason,
                 blockType = item.blockType.ifBlank { null },
                 calendar = item.calendar.ifBlank { null },
+                flex = runCatching { io.github.cst1.remindr.domain.Flex.valueOf(item.flex.trim().uppercase()) }.getOrNull(),
             )
         }
         return PlanRules.validate(DayAdvice(r.summary, proposals), ctx)

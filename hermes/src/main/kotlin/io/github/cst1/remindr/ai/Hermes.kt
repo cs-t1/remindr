@@ -154,6 +154,7 @@ class HermesClient(baseUrl: String, apiKey: String, private val conversation: St
                 reason = item.reason,
                 blockType = item.blockType.ifBlank { null },
                 calendar = item.calendar.ifBlank { null },
+                flex = runCatching { io.github.cst1.remindr.domain.Flex.valueOf(item.flex.trim().uppercase()) }.getOrNull(),
             )
         }
         return prose.ifBlank { parsed.summary } to proposals
@@ -182,10 +183,11 @@ class HermesClient(baseUrl: String, apiKey: String, private val conversation: St
             When you want to change my schedule, don't edit calendars yourself. End your reply with exactly one fenced block tagged remindr-plan holding JSON, and the app will show each item as a card I can apply:
             ```remindr-plan
             {"summary": "one line", "items": [
-              {"kind": "schedule_todo|move_event|add_block|bedtime|wake", "refId": "id from the context or empty", "title": "label", "start": "yyyy-MM-ddTHH:mm", "end": "yyyy-MM-ddTHH:mm or empty", "blockType": "commute|break|focus|meal|wind_down or empty", "calendar": "one of my calendars for new blocks, or empty", "reason": "short why"}
+              {"kind": "schedule_todo|move_event|add_block|bedtime|wake", "refId": "id from the context or empty", "title": "label", "start": "yyyy-MM-ddTHH:mm", "end": "yyyy-MM-ddTHH:mm or empty", "blockType": "commute|break|focus|meal|wind_down or empty", "calendar": "one of my calendars for new blocks, or empty", "flex": "fixed|flexible|free|background or empty", "reason": "short why"}
             ]}
             ```
             A wake item sets a wake-up alarm on my phone for that time.
+            remindr reads tags on the first lines of an event's description: [energy: low|medium|high] and [flex: fixed|flexible|free|background]. Fixed never moves when I rearrange my day; flexible can move a little and shrink; free goes wherever there is room; background (out of office, travel days, "working from") sits behind other events and never blocks them. When you create or edit events in my calendars yourself, put these tags on their own lines at the top of the description, and set flex on blocks you add here with the "flex" field.
             Only move events marked movable=yes. Match to-dos to my energy curve, account for travel time between places, and lighten the day after a short night. Omit the block when nothing should change.
         """.trimIndent()
     }

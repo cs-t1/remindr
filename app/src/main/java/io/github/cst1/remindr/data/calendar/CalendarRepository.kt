@@ -56,6 +56,7 @@ data class CalendarEvent(
     val organizer: String? = null,
     val owner: String? = null,
     val guests: Boolean = false,
+    val synced: Boolean = false,
 ) {
     val movable: Boolean get() = writable && !recurring && !allDay
     val invited: Boolean
@@ -175,7 +176,25 @@ class CalendarRepository(private val context: Context) {
         } ?: emptyList()
         val props = energyProperties(events.map { it.eventId }.distinct())
         val withGuests = eventsWithGuests(events)
-        events.map { e -> (props[e.eventId]?.let { e.copy(energy = it) } ?: e).let { if (it.eventId in withGuests) it.copy(guests = true) else it } }
+        val synced = syncedSeries(events)
+        events.map { e ->
+            (props[e.eventId]?.let { e.copy(energy = it) } ?: e).copy(guests = e.eventId in withGuests, synced = e.eventId in synced)
+        }
+    }
+
+    private fun syncedSeries(events: List<CalendarEvent>): Set<Long> {
+        val ids = events.filter { it.recurring }.map { it.eventId }.distinct()
+        if (ids.isEmpty()) return emptySet()
+        val out = HashSet<Long>()
+        ids.chunked(400).forEach { chunk ->
+            runCatching {
+                resolver.query(
+                    Events.CONTENT_URI, arrayOf(Events._ID, Events._SYNC_ID),
+                    "${Events._ID} IN (${chunk.joinToString(",")})", null, null,
+                )?.use { c -> while (c.moveToNext()) if (!c.getString(1).isNullOrBlank()) out += c.getLong(0) }
+            }
+        }
+        return out
     }
 
     private fun eventsWithGuests(events: List<CalendarEvent>): Set<Long> {
@@ -280,6 +299,32 @@ class CalendarRepository(private val context: Context) {
             ContentValues().apply { put(Events.DESCRIPTION, EnergyMarker.write(current, energy)) },
             null, null,
         )
+    }
+
+    suspend fun setFlex(eventId: Long, flex: io.github.cst1.remindr.domain.Flex?) = withContext(Dispatchers.IO) {
+        val current = resolver.query(
+            ContentUris.withAppendedId(Events.CONTENT_URI, eventId), arrayOf(Events.DESCRIPTION), null, null, null,
+        )?.use { if (it.moveToFirst()) it.getString(0) else null }
+        resolver.update(
+            ContentUris.withAppendedId(Events.CONTENT_URI, eventId),
+            ContentValues().apply { put(Events.DESCRIPTION, io.github.cst1.remindr.domain.FlexMarker.write(current, flex)) },
+            null, null,
+        )
+    }
+
+    suspend fun moveOccurrence(eventId: Long, originalBegin: Instant, start: LocalDateTime, end: LocalDateTime): Long? = withContext(Dispatchers.IO) {
+        val zone = ZoneId.systemDefault()
+        val uri = runCatching {
+            resolver.insert(
+                ContentUris.withAppendedId(Events.CONTENT_EXCEPTION_URI, eventId),
+                ContentValues().apply {
+                    put(Events.ORIGINAL_INSTANCE_TIME, originalBegin.toEpochMilli())
+                    put(Events.DTSTART, start.atZone(zone).toInstant().toEpochMilli())
+                    put(Events.DURATION, "P${java.time.Duration.between(start, end).seconds}S")
+                },
+            )
+        }.onFailure { android.util.Log.w("remindr", "moveOccurrence", it) }.getOrNull()
+        uri?.let { ContentUris.parseId(it) }
     }
 
     suspend fun updateTitle(eventId: Long, title: String): Boolean = withContext(Dispatchers.IO) {

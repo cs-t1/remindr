@@ -138,8 +138,16 @@ class AgendaViewModel(private val c: AppContainer) : ViewModel() {
     fun reflow(moves: List<Moved>) {
         if (moves.isEmpty()) return
         viewModelScope.launch {
-            val before = moves.map { Triple(it.event.event.eventId, it.event.start, it.event.end) }
-            moves.forEach { c.calendar.move(it.event.event.eventId, it.start, it.end) }
+            val before = moves.mapNotNull { m ->
+                val id = if (m.event.event.recurring) {
+                    c.calendar.moveOccurrence(m.event.event.eventId, m.event.event.begin, m.start, m.end) ?: return@mapNotNull null
+                } else {
+                    c.calendar.move(m.event.event.eventId, m.start, m.end)
+                    m.event.event.eventId
+                }
+                Triple(id, m.event.start, m.event.end)
+            }
+            if (before.size < moves.size) messages.tryEmit("Some repeating events couldn't be moved")
             c.nextUp.refresh()
             c.refreshWidgets()
             refresh()

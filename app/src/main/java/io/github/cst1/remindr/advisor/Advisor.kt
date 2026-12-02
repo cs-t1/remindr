@@ -118,7 +118,7 @@ class Advisor(private val c: AppContainer) {
                         start = start,
                         end = end,
                         allDay = false,
-                        description = "Added by remindr's plan advisor: ${p.reason}",
+                        description = io.github.cst1.remindr.domain.FlexMarker.write("Added by remindr's plan advisor: ${p.reason}", p.flex),
                         alertMinutes = if (p.blockType == "commute" || p.kind == ProposalKind.BEDTIME) 0 else null,
                     ),
                 )

@@ -81,6 +81,40 @@ class ReflowTest {
         assertEquals(mapOf(4L to Span(h(16), h(17))), r.placed)
     }
 
+    private fun flexible(id: Long, from: Int, to: Int, window: Span? = null, maxShift: Int? = null, min: Int = 15) =
+        Slot(id, Span(from, to), Flex.FLEXIBLE, Limits(window, maxShift, min))
+
+    @Test
+    fun flexibleBlocksShrinkBeforeTheyMove() {
+        val slots = listOf(slot(1, h(11), h(12)), flexible(2, h(12), h(13), min = 30))
+        val shrunk = Reflow.apply(slots, 1, Span(h(11, 30), h(12, 30)))
+        assertEquals(Span(h(12, 30), h(13)), shrunk.placed[2])
+        val moved = Reflow.apply(slots, 1, Span(h(11, 45), h(12, 45)))
+        assertEquals(Span(h(12, 45), h(13, 15)), moved.placed[2])
+    }
+
+    @Test
+    fun flexibleBlocksStayInsideTheirWindow() {
+        val lunch = flexible(2, h(12), h(13), window = Span(h(11, 30), h(14, 30)), min = 30)
+        val slots = listOf(slot(1, h(11), h(12)), lunch)
+        val shrunk = Reflow.apply(slots, 1, Span(h(12, 30), h(14)))
+        assertEquals(Span(h(12), h(12, 30)), shrunk.placed[2])
+        val r = Reflow.apply(slots, 1, Span(h(11, 45), h(14, 15)))
+        assertEquals(2L, r.blocker)
+        assertEquals(Refusal.WINDOW, r.refusal)
+    }
+
+    @Test
+    fun theHeldBlockStopsAtItsLimits() {
+        val lunch = flexible(2, h(12), h(13), window = Span(h(11, 30), h(14, 30)), min = 30)
+        assertEquals(Span(h(13, 30), h(14, 30)) to Limit.WINDOW_END, Reflow.clamp(lunch, Span(h(19), h(20)), moving = true))
+        assertEquals(Span(h(11, 30), h(12, 30)) to Limit.WINDOW_START, Reflow.clamp(lunch, Span(h(9), h(10)), moving = true))
+        assertEquals(Span(h(12), h(12, 30)) to Limit.MIN_LENGTH, Reflow.clamp(lunch, Span(h(12), h(12, 15)), moving = false))
+        val drift = flexible(3, h(15), h(16), maxShift = 60)
+        assertEquals(Span(h(16), h(17)) to Limit.DRIFT, Reflow.clamp(drift, Span(h(18), h(19)), moving = true))
+        assertEquals(Span(h(13), h(14)) to null, Reflow.clamp(slot(4, h(12), h(13)), Span(h(13), h(14)), moving = true))
+    }
+
     @Test
     fun snapsToQuarterHours() {
         assertEquals(15, Reflow.snap(8.0))

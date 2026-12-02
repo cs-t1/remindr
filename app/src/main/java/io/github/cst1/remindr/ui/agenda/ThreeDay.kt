@@ -1,5 +1,10 @@
 package io.github.cst1.remindr.ui.agenda
 
+import io.github.cst1.remindr.domain.ReflowResult
+import io.github.cst1.remindr.domain.Refusal
+import io.github.cst1.remindr.domain.Limit
+import io.github.cst1.remindr.domain.FlexRules
+import io.github.cst1.remindr.domain.FlexRule
 import io.github.cst1.remindr.domain.Span
 import io.github.cst1.remindr.domain.Slot
 import io.github.cst1.remindr.domain.Reflow
@@ -372,6 +377,7 @@ private fun Chip(item: AgendaItem, onOpen: (AgendaItem) -> Unit) {
 
 private data class Placed(val item: AgendaItem, val startMin: Int, val endMin: Int, var lane: Int = 0, var lanes: Int = 1) {
     val short: Boolean get() = endMin - startMin < SHORT_MINUTES
+    val background: Boolean = (item as? AgendaItem.Event)?.let { FlexRules.isBackground(it.event.description) } == true
 }
 
 private const val SHORT_MINUTES = 15
@@ -391,7 +397,7 @@ private fun layout(day: AgendaDay): List<Placed> {
     }.sortedWith(compareBy({ it.startMin }, { -it.endMin }))
     val groups = mutableListOf<MutableList<Placed>>()
     var groupEnd = -1
-    placed.filter { !it.short }.forEach { p ->
+    placed.filter { !it.short && !it.background }.forEach { p ->
         if (p.startMin >= groupEnd) groups += mutableListOf<Placed>()
         groups.last() += p
         groupEnd = maxOf(groupEnd, p.endMin)
@@ -451,25 +457,38 @@ private fun DayColumn(
     val density = androidx.compose.ui.platform.LocalDensity.current
     val hourPx = with(density) { hourHeight.toPx() }
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
-    val slots = remember(placed) {
-        placed.mapIndexedNotNull { i, p ->
-            val e = p.item as? AgendaItem.Event ?: return@mapIndexedNotNull null
-            if (p.short || e.allDay || e.event.declined) return@mapIndexedNotNull null
-            Slot(i.toLong(), Span(p.startMin, p.endMin), fixedReason(e, day.date) == null)
+    val clockNow = LocalDateTime.now()
+    val rules = placed.map { p ->
+        (p.item as? AgendaItem.Event)?.let { e ->
+            FlexRules.classify(
+                e.title, e.event.description, e.start, e.end, day.date, clockNow,
+                recurring = e.event.recurring, withPeople = e.event.guests || e.event.invited, call = e.meet != null, readOnly = !e.event.writable,
+                canSplit = e.event.synced,
+            )
         }
+    }
+    val slots = placed.mapIndexedNotNull { i, p ->
+        val e = p.item as? AgendaItem.Event ?: return@mapIndexedNotNull null
+        if (p.short || p.background || e.allDay || e.event.declined) return@mapIndexedNotNull null
+        val rule = rules[i]!!
+        Slot(i.toLong(), Span(p.startMin, p.endMin), rule.flex, rule.limits)
     }
     var selected by remember(day) { mutableStateOf<Long?>(null) }
     var drag by remember(day) { mutableStateOf<Drag?>(null) }
     var held by remember(day) { mutableStateOf<Map<Long, Span>?>(null) }
-    fun target(d: Drag): Span {
-        val o = slots.first { it.id == d.id }.span
+    fun clamped(d: Drag): Pair<Span, Limit?> {
+        val slot = slots.first { it.id == d.id }
+        val o = slot.span
         val delta = Reflow.snap(d.dy / hourPx * 60.0)
-        return when (d.mode) {
+        val raw = when (d.mode) {
             DragMode.MOVE -> Span(o.start + delta, o.end + delta)
-            DragMode.TOP -> Span(minOf(o.start + delta, o.end - Reflow.MIN_LENGTH), o.end)
-            DragMode.BOTTOM -> Span(o.start, maxOf(o.end + delta, o.start + Reflow.MIN_LENGTH))
+            DragMode.TOP -> Span(o.start + delta, o.end)
+            DragMode.BOTTOM -> Span(o.start, o.end + delta)
         }
+        return Reflow.clamp(slot, raw, moving = d.mode == DragMode.MOVE)
     }
+    fun target(d: Drag): Span = clamped(d).first
+    val limitHit = drag?.let { clamped(it).second }
     val preview = drag?.let { d -> target(d).let { t -> t to Reflow.apply(slots, d.id, t) } }
     LaunchedEffect(preview?.first) { if (preview != null) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove) }
     val positions: Map<Long, Span> = when {
@@ -483,7 +502,7 @@ private fun DayColumn(
         val t = target(d)
         val r = Reflow.apply(slots, d.id, t)
         if (!r.ok) {
-            edit?.onRefuse?.invoke(refusal(r.blocker!!, d.id, t, slots, placed, day.date))
+            edit?.onRefuse?.invoke(refusal(r, d.id, slots, placed, rules))
             return
         }
         val changed = r.placed.filter { (id, span) -> slots.first { it.id == id }.span != span }
@@ -511,26 +530,28 @@ private fun DayColumn(
             val span = positions[id] ?: Span(p.startMin, p.endMin)
             val active = drag?.id == id
             val invalid = active && preview?.second?.ok == false
-            val top by androidx.compose.animation.core.animateDpAsState(hourHeight * (span.start / 60f), label = "top")
-            val height by androidx.compose.animation.core.animateDpAsState(hourHeight * (span.length / 60f), label = "height")
+            val startMin by androidx.compose.animation.core.animateFloatAsState(span.start.toFloat(), label = "start")
+            val lengthMin by androidx.compose.animation.core.animateFloatAsState(span.length.toFloat(), label = "length")
+            val top = hourHeight * (startMin / 60f)
+            val height = hourHeight * (lengthMin / 60f)
             val focus = active || selected == id
-            val lanes = if (focus) 1 else p.lanes
-            val lane = if (focus) 0 else p.lane
+            val lanes = if (focus || p.background) 1 else p.lanes
+            val lane = if (focus || p.background) 0 else p.lane
             val width = colWidth / lanes
             val (bg0, fg0) = when (val it = p.item) {
                 is AgendaItem.Event -> calendarTint(it.event.color).let { t -> t.container to t.content }
                 is AgendaItem.Reminder -> energyTint(it.energy).let { t -> t.container to t.content }
             }
-            val bg = if (invalid) MaterialTheme.colorScheme.errorContainer else bg0
+            val bg = if (invalid) MaterialTheme.colorScheme.errorContainer else if (p.background) bg0.copy(alpha = 0.45f) else bg0
             val fg = if (invalid) MaterialTheme.colorScheme.onErrorContainer else fg0
-            val lifted = if (focus) Modifier.zIndex(2f).shadow(8.dp, RoundedCornerShape(14.dp)) else Modifier
+            val lifted = if (focus) Modifier.zIndex(2f).shadow(8.dp, RoundedCornerShape(14.dp)) else if (p.background) Modifier.zIndex(-1f) else Modifier
             val editable = edit != null && slot != null
             val gestures = when {
                 !editable -> Modifier
                 !slot!!.movable -> Modifier.pointerInput(day, id) {
                     detectTapGestures(
                         onTap = { onOpen(p.item) },
-                        onLongPress = { edit!!.onRefuse("${p.item.title} ${fixedReason(p.item as AgendaItem.Event, day.date)}, so it stays put.") },
+                        onLongPress = { edit!!.onRefuse("${p.item.title} stays put: ${rules[index]?.why}.") },
                     )
                 }
                 else -> Modifier.pointerInput(day, id, "hold") {
@@ -551,7 +572,12 @@ private fun DayColumn(
                 slot!!.movable -> Modifier.clickable { if (selected == id) selected = null else onOpen(p.item) }
                 else -> Modifier
             }
-            val label = if (focus) "${day.date.atStartOfDay().plusMinutes(span.start.toLong()).format(timeFormat)} – ${day.date.atStartOfDay().plusMinutes(span.end.toLong()).format(timeFormat)}" else null
+            val label = if (focus) {
+                "${day.date.atStartOfDay().plusMinutes(span.start.toLong()).format(timeFormat)} – ${day.date.atStartOfDay().plusMinutes(span.end.toLong()).format(timeFormat)}" +
+                    (if (active) limitNote(limitHit) else null)?.let { " · $it" }.orEmpty()
+            } else {
+                null
+            }
             if (selected == id && drag?.mode != DragMode.MOVE) {
                 listOf(DragMode.TOP, DragMode.BOTTOM).forEach { mode ->
                     val y = if (mode == DragMode.TOP) top - 12.dp else top + maxOf(height, 24.dp) - 12.dp
@@ -709,21 +735,25 @@ private enum class DragMode { MOVE, TOP, BOTTOM }
 
 private data class Drag(val id: Long, val mode: DragMode, val dy: Float)
 
-private fun fixedReason(e: AgendaItem.Event, day: LocalDate): String? = when {
-    e.event.recurring -> "repeats"
-    e.event.invited -> "is an invitation"
-    e.event.guests || e.meet != null -> "is a call or meeting with other people"
-    !e.event.writable -> "is in a read-only calendar"
-    e.allDay || e.start.toLocalDate() != day || e.end.isAfter(day.plusDays(1).atStartOfDay()) -> "spans more than this day"
-    else -> null
+private fun limitNote(limit: Limit?): String? = when (limit) {
+    Limit.WINDOW_START -> "earliest it can be"
+    Limit.WINDOW_END -> "latest it can be"
+    Limit.DRIFT -> "as far as it can move"
+    Limit.MIN_LENGTH -> "shortest it can be"
+    Limit.DAY -> "edge of the day"
+    null -> null
 }
 
-private fun refusal(blocker: Long, held: Long, target: Span, slots: List<Slot>, placed: List<Placed>, day: LocalDate): String {
+private fun refusal(r: ReflowResult, held: Long, slots: List<Slot>, placed: List<Placed>, rules: List<FlexRule?>): String {
+    val blocker = r.blocker!!
     val title = placed[blocker.toInt()].item.title
-    return when {
-        blocker == held && (target.start < 0 || target.end > Reflow.DAY) -> "That would leave the day"
-        blocker == held -> "Too short: 15 minutes at least"
-        slots.first { it.id == blocker }.movable -> "No room: $title would be pushed out of the day"
-        else -> "$title ${fixedReason(placed[blocker.toInt()].item as AgendaItem.Event, day)}, so nothing can go on top of it"
+    val limits = slots.firstOrNull { it.id == blocker }?.limits
+    val clock = { m: Int -> "%02d:%02d".format(m / 60 % 24, m % 60) }
+    return when (r.refusal) {
+        Refusal.WALL -> "$title stays put: ${rules[blocker.toInt()]?.why}"
+        Refusal.OUT_OF_DAY -> if (blocker == held) "That would leave the day" else "No room: $title would be pushed out of the day"
+        Refusal.WINDOW -> "No room: $title has to stay between ${limits?.window?.let { clock(it.start) }} and ${limits?.window?.let { clock(it.end) }}"
+        Refusal.DRIFT -> "No room: $title can only move ${limits?.maxShift?.let { if (it % 60 == 0) "${it / 60} h" else "$it min" }}"
+        null -> "That doesn't fit"
     }
 }
