@@ -356,6 +356,7 @@ final class Store {
             reload()
             return
         }
+        for (e, s, end) in moves { if let i = events.firstIndex(where: { $0.id == e.id }) { events[i] = e.moved(s, end) } }
         toastUndo = { [weak self] in
             guard let self else { return }
             for (ekEvent, s, end) in done {

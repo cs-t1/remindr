@@ -88,6 +88,7 @@ private struct WeekGrid: View {
     var onStep: (Int) -> Void = { _ in }
     @State private var pinchBase: Double?
     @State private var scroller = Scroller()
+    @State private var live = LiveDrag()
     private let gutter: CGFloat = 44
     private var buffer: Int { count == 1 ? 3 : 7 }
 
@@ -220,12 +221,16 @@ private struct WeekGrid: View {
                                     hourHeight: hourHeight, now: now,
                                     preview: preview.flatMap { $0.to == d ? $0 : nil },
                                     dragging: drag != nil,
-                                    ghosts: preview.flatMap { $0.from == d && $0.to != d ? $0.own : nil } ?? [],
+                                    floating: drag?.edit == .move && preview?.from == d ? preview?.own ?? [] : [],
+                                    floatOK: preview?.ok ?? true,
+                                    landing: landing(on: d, events: events, preview: preview),
+                                    planned: drag?.edit == .move ? preview?.spans ?? [:] : [:],
+                                    live: live,
                                     drag: $drag, end: finish
                                 )
                                 .frame(height: hourHeight * 24)
                                 .overlay(alignment: .leading) { Rectangle().fill(Theme.line).frame(width: 1) }
-                                .zIndex(preview?.to == d ? 1 : 0)
+                                .zIndex(preview?.from == d ? 2 : preview?.to == d ? 1 : 0)
                             }
                             Spacer().frame(width: gutter, height: 1)
                         }
@@ -273,6 +278,12 @@ private struct WeekGrid: View {
             )
         }
         .background(SwipeCatcher(onDelta: { scroll($0, colW) }, onEnd: { settle(colW) }))
+        .onAppear {
+            if let d = drag, d.edit == .move, live.dx == 0, live.dy == 0 {
+                live.dx = CGFloat(d.days) * colW
+                live.dy = d.minutes / 60 * hourHeight
+            }
+        }
     }
 
     private func hourLabel(_ h: Int, hidden: Bool) -> some View {
@@ -291,17 +302,30 @@ private struct WeekGrid: View {
 
     private func shown(on d: Date, events: [Event], preview: DragPreview?) -> [Event] {
         var list = timed(events, on: d)
-        guard let preview else { return list }
+        guard let preview, let drag else { return list }
+        let moving = drag.edit == .move
         if preview.to == d {
-            list += preview.carried
-            list = list.map { e in preview.spans[e.id].map { e.moved($0.start, $0.end) } ?? e }
+            if !moving { list += preview.carried }
+            list = list.map { e in moving && preview.own.contains(e.id) ? e : (preview.spans[e.id].map { e.moved($0.start, $0.end) } ?? e) }
         }
         return list
     }
 
+    private func landing(on d: Date, events: [Event], preview: DragPreview?) -> [Event] {
+        guard let preview, let drag, drag.edit == .move, preview.to == d else { return [] }
+        let base = preview.from == preview.to ? timed(events, on: d).filter { preview.own.contains($0.id) } : preview.carried
+        return base.compactMap { e in preview.spans[e.id].map { e.moved($0.start, $0.end) } }
+    }
+
     private func finish() {
         let days = (0..<count).map { Calendar.current.date(byAdding: .day, value: $0, to: start)! }
-        defer { drag = nil }
+        defer {
+            withAnimation(.snappy(duration: 0.22)) {
+                live.dx = 0
+                live.dy = 0
+                drag = nil
+            }
+        }
         guard let d = drag, let p = plan(d, days: days, events: store.visible) else { return }
         if p.ok {
             if !p.moves.isEmpty { store.reflow(p.moves) }
@@ -508,7 +532,11 @@ private struct DayColumn: View {
     let now: Date
     let preview: DragPreview?
     let dragging: Bool
-    let ghosts: Set<String>
+    let floating: Set<String>
+    let floatOK: Bool
+    let landing: [Event]
+    let planned: [String: DateInterval]
+    let live: LiveDrag
     @Binding var drag: WeekDrag?
     let end: () -> Void
     private static let minHeight: Double = 20
@@ -527,16 +555,29 @@ private struct DayColumn: View {
         let cal = Calendar.current
         let dayStart = cal.startOfDay(for: day)
         let behind = events.filter(Self.behind)
-        let placed = layout(dayStart, events.filter { !Self.isShort($0) && !Self.behind($0) })
+        let blocks = events.filter { !Self.isShort($0) && !Self.behind($0) }
+        let placed = layout(dayStart, blocks.filter { !floating.contains($0.id) }) + layout(dayStart, blocks.filter { floating.contains($0.id) })
         let tags = tags(dayStart, events.filter { Self.isShort($0) && !Self.behind($0) })
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
+                ForEach(landing) { e in
+                    let top = max(0, e.start.timeIntervalSince(dayStart)) / 3600 * hourHeight
+                    let bottom = min(24 * 3600, e.end.timeIntervalSince(dayStart)) / 3600 * hourHeight
+                    let tint = floatOK ? e.color : Color.red
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(tint.opacity(0.12))
+                        .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(tint.opacity(0.8), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])))
+                        .frame(width: max(0, geo.size.width - 2), height: max(0, bottom - top - 1))
+                        .offset(x: 1, y: top)
+                        .allowsHitTesting(false)
+                }
                 ForEach(behind) { e in
                     let top = max(0, e.start.timeIntervalSince(dayStart)) / 3600 * hourHeight
                     let bottom = min(24 * 3600, e.end.timeIntervalSince(dayStart)) / 3600 * hourHeight
-                    let lifted = preview?.own.contains(e.id) ?? false
+                    let floats = floating.contains(e.id)
+                    let lifted = floats || (preview?.own.contains(e.id) ?? false)
                     let sized = e.end.timeIntervalSince(e.start) < 86400 && !e.allDay && (!dragging || lifted) && bottom - top >= 28
-                    BehindBlock(event: e, lifted: lifted, refused: lifted && preview?.ok == false, resizable: sized, resize: { edit, dy in
+                    BehindBlock(event: e, lifted: lifted, refused: lifted && (floats ? !floatOK : preview?.ok == false), resizable: sized, resize: { edit, dy in
                         set(WeekDrag(id: e.id, edit: edit, minutes: Double(Reflow.snap(dy / hourHeight * 60)), days: 0))
                     }, end: end)
                         .frame(width: geo.size.width - 2, height: max(0, bottom - top - 1))
@@ -544,24 +585,27 @@ private struct DayColumn: View {
                             DragGesture(minimumDistance: 4, coordinateSpace: .global)
                                 .onChanged { v in
                                     guard e.end.timeIntervalSince(e.start) < 86400, !e.allDay else { return }
+                                    follow(v.translation)
                                     let raw = Int((v.translation.width / max(1, geo.size.width)).rounded())
                                     set(WeekDrag(id: e.id, edit: .move, minutes: Double(Reflow.snap(v.translation.height / hourHeight * 60)), days: min(count - 1 - index, max(-index, raw))))
                                 }
                                 .onEnded { _ in end() }
                         )
-                        .opacity(ghosts.contains(e.id) ? 0.3 : 1)
                         .offset(x: 1, y: top)
+                        .modifier(Follow(live: live, on: floats))
+                        .zIndex(floats ? 3 : 0)
                 }
                 ForEach(placed) { p in
                     let width = geo.size.width / CGFloat(p.lanes)
                     let rule = store.rule(p.event)
-                    let lifted = preview?.own.contains(p.event.id) ?? false
-                    let ghost = ghosts.contains(p.event.id)
+                    let floats = floating.contains(p.event.id)
+                    let lifted = floats || (preview?.own.contains(p.event.id) ?? false)
                     WeekEvent(
                         event: p.event, height: p.height, narrow: width * CGFloat(p.span) < 72, past: p.event.end <= now,
-                        lifted: lifted, refused: lifted && preview?.ok == false, blocking: preview?.blocker == p.event.id && !lifted,
+                        lifted: lifted, refused: lifted && (floats ? !floatOK : preview?.ok == false), blocking: preview?.blocker == p.event.id && !lifted,
                         locked: rule.flex == .fixed && p.event.end > now, resizable: (!dragging || lifted) && rule.flex != .fixed && rule.flex != .attached && p.height >= 28,
                         attached: rule.flex == .attached,
+                        planned: floats ? planned[p.event.id] : nil,
                         resize: { edit, dy in
                             set(WeekDrag(id: p.event.id, edit: edit, minutes: Double(Reflow.snap(dy / hourHeight * 60)), days: 0))
                         },
@@ -571,14 +615,15 @@ private struct DayColumn: View {
                     .gesture(
                         DragGesture(minimumDistance: 4, coordinateSpace: .global)
                             .onChanged { v in
+                                follow(v.translation)
                                 let raw = Int((v.translation.width / max(1, geo.size.width)).rounded())
                                 set(WeekDrag(id: p.event.id, edit: .move, minutes: Double(Reflow.snap(v.translation.height / hourHeight * 60)), days: min(count - 1 - index, max(-index, raw))))
                             }
                             .onEnded { _ in end() }
                     )
-                    .opacity(ghost ? 0.3 : 1)
                     .offset(x: CGFloat(p.lane) * width + 1, y: p.top)
-                    .zIndex(lifted ? 2 : 0)
+                    .modifier(Follow(live: live, on: floats))
+                    .zIndex(floats ? 3 : lifted ? 2 : 0)
                 }
                 ForEach(tags, id: \.0.id) { e, y in
                     ShortTag(event: e, past: e.end <= now)
@@ -595,6 +640,15 @@ private struct DayColumn: View {
 
     private func set(_ d: WeekDrag) {
         if drag != d { drag = d }
+    }
+
+    private func follow(_ t: CGSize) {
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            live.dx = t.width
+            live.dy = t.height
+        }
     }
 
     static func isShort(_ e: Event) -> Bool { e.end.timeIntervalSince(e.start) < 20 * 60 }
@@ -778,6 +832,22 @@ private final class Scroller {
     var x: CGFloat = 0
 }
 
+@MainActor
+@Observable
+private final class LiveDrag {
+    var dx: CGFloat = 0
+    var dy: CGFloat = 0
+}
+
+private struct Follow: ViewModifier {
+    let live: LiveDrag
+    let on: Bool
+
+    func body(content: Content) -> some View {
+        content.offset(x: on ? live.dx : 0, y: on ? live.dy : 0)
+    }
+}
+
 private struct Shifted: ViewModifier {
     let scroller: Scroller
     let base: CGFloat
@@ -837,6 +907,7 @@ private struct WeekEvent: View {
     var locked = false
     var resizable = false
     var attached = false
+    var planned: DateInterval? = nil
     var resize: (Edit, Double) -> Void = { _, _ in }
     var end: () -> Void = {}
     @State private var detail = false
@@ -844,6 +915,8 @@ private struct WeekEvent: View {
 
     var body: some View {
         let compact = height < 34
+        let start = planned?.start ?? event.start
+        let label = planned.map { "\(Fmt.time.string(from: $0.start)) – \(Fmt.time.string(from: $0.end))" } ?? event.timeLabel()
         let tint = refused ? Color.red : event.color
         let dark = scheme == .dark
         HStack(spacing: 0) {
@@ -851,7 +924,7 @@ private struct WeekEvent: View {
             VStack(alignment: .leading, spacing: 1) {
                 if compact {
                     HStack(spacing: 4) {
-                        Text(Fmt.time.string(from: event.start)).font(.system(size: 10, weight: .semibold)).monospacedDigit()
+                        Text(Fmt.time.string(from: start)).font(.system(size: 10, weight: .semibold)).monospacedDigit()
                         Text(event.title).font(.system(size: 10.5, weight: .semibold)).strikethrough(event.declined)
                         Spacer(minLength: 0)
                         badges
@@ -859,7 +932,7 @@ private struct WeekEvent: View {
                     .lineLimit(1)
                 } else {
                     HStack(spacing: 3) {
-                        Text(lifted ? event.timeLabel() : Fmt.time.string(from: event.start))
+                        Text(lifted ? label : Fmt.time.string(from: event.start))
                             .font(.system(size: 10, weight: .semibold))
                             .monospacedDigit()
                             .foregroundStyle(dark ? Color.white.opacity(0.85) : tint)
