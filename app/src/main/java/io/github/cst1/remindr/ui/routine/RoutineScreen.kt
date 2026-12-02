@@ -140,49 +140,44 @@ private fun Player(r: RoutineRun, now: Long, tint: PillTint, onMinimize: () -> U
             }
             TextButton(onClick = { c.routines.stop() }) { Text("End") }
         }
-        Box(Modifier.fillMaxWidth().padding(top = 12.dp), contentAlignment = Alignment.Center) {
-            val total = (end - r.stepStartedAt).coerceAtLeast(1)
-            val progress = ((now - r.stepStartedAt).toFloat() / total).coerceIn(0f, 1f)
-            Box(Modifier.size(250.dp).clip(Blob.SCALLOP.shape()).background(if (over) PillTint.PEACH.container() else tint.container()))
-            CircularWavyProgressIndicator(
-                progress = { progress },
-                modifier = Modifier.size(214.dp),
-                color = if (over) PillTint.PEACH.content() else tint.content(),
-                trackColor = (if (over) PillTint.PEACH.content() else tint.content()).copy(alpha = 0.18f),
-            )
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                val secs = kotlin.math.abs(left) / 1000
-                Text(
-                    (if (over) "+" else "") + "%d:%02d".format(secs / 60, secs % 60),
-                    style = MaterialTheme.typography.displayMedium,
-                    fontSize = 52.sp,
-                    color = if (over) PillTint.PEACH.content() else tint.content(),
-                )
-                Text("step ${i + 1} of ${r.routine.steps.size}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            item {
+                androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.Center) {
+                    val ring = minOf(200.dp, maxWidth * 0.5f)
+                    val total = (end - r.stepStartedAt).coerceAtLeast(1)
+                    val progress = ((now - r.stepStartedAt).toFloat() / total).coerceIn(0f, 1f)
+                    val ink = if (over) PillTint.PEACH.content() else tint.content()
+                    Box(Modifier.size(ring).clip(Blob.SCALLOP.shape()).background(if (over) PillTint.PEACH.container() else tint.container()))
+                    CircularWavyProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier.size(ring * 0.86f),
+                        color = ink,
+                        trackColor = ink.copy(alpha = 0.18f),
+                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        val secs = kotlin.math.abs(left) / 1000
+                        Text(
+                            (if (over) "+" else "") + "%d:%02d".format(secs / 60, secs % 60),
+                            style = MaterialTheme.typography.displaySmall,
+                            fontSize = 44.sp,
+                            color = ink,
+                        )
+                        Text("step ${i + 1} of ${r.routine.steps.size}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             }
-        }
-        AnimatedContent(step.title, label = "step") { title ->
-            Text(
-                title,
-                modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
-                style = MaterialTheme.typography.headlineLarge,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton(onClick = { c.routines.skip() }, modifier = Modifier.height(60.dp)) {
-                Icon(Icons.Rounded.SkipNext, null)
+            item {
+                AnimatedContent(step.title, label = "step") { title ->
+                    Text(
+                        title,
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp),
+                        style = MaterialTheme.typography.headlineMedium,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
-            Button(onClick = { c.routines.tick() }, modifier = Modifier.weight(1f).height(64.dp)) {
-                Icon(Icons.Rounded.Check, null)
-                Spacer(Modifier.width(8.dp))
-                Text("Done", style = MaterialTheme.typography.titleLarge)
-            }
-            FilledTonalButton(onClick = { c.routines.extend(2) }, modifier = Modifier.height(60.dp)) { Text("+2") }
-        }
-        LazyColumn(Modifier.fillMaxWidth().weight(1f).padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             itemsIndexed(r.routine.steps) { j, s ->
                 val done = j in r.done
                 val skipped = j in r.skipped
@@ -215,6 +210,18 @@ private fun Player(r: RoutineRun, now: Long, tint: PillTint, onMinimize: () -> U
                     }
                 }
             }
+            item { Spacer(Modifier.height(8.dp)) }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(onClick = { c.routines.skip() }, modifier = Modifier.height(60.dp)) {
+                Icon(Icons.Rounded.SkipNext, "Skip")
+            }
+            Button(onClick = { c.routines.tick() }, modifier = Modifier.weight(1f).height(64.dp)) {
+                Icon(Icons.Rounded.Check, null)
+                Spacer(Modifier.width(8.dp))
+                Text("Done", style = MaterialTheme.typography.titleLarge)
+            }
+            FilledTonalButton(onClick = { c.routines.extend(2) }, modifier = Modifier.height(60.dp)) { Text("+2") }
         }
     }
 }
