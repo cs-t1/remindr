@@ -89,7 +89,7 @@ private struct WeekGrid: View {
     @State private var pinchBase: Double?
     @State private var scroller = Scroller()
     private let gutter: CGFloat = 44
-    private let buffer = 1
+    private var buffer: Int { count == 1 ? 3 : 7 }
 
     var body: some View {
         GeometryReader { outer in
@@ -112,9 +112,12 @@ private struct WeekGrid: View {
     private func scroll(_ dx: CGFloat, _ colW: CGFloat) {
         guard drag == nil else { return }
         var x = scroller.x + dx
+        let room = CGFloat(buffer - 1) * colW
         var steps = 0
-        while x > colW { x -= colW; steps -= 1 }
-        while x < -colW { x += colW; steps += 1 }
+        if abs(x) > room {
+            steps = -Int(x / colW)
+            x += CGFloat(steps) * colW
+        }
         var t = Transaction()
         t.disablesAnimations = true
         withTransaction(t) {
@@ -124,17 +127,17 @@ private struct WeekGrid: View {
     }
 
     private func settle(_ colW: CGFloat) {
-        let x = scroller.x
-        let target: CGFloat = x > colW / 2 ? colW : x < -colW / 2 ? -colW : 0
+        let n = Int((scroller.x / colW).rounded())
+        let target = CGFloat(n) * colW
         withAnimation(.snappy(duration: 0.28)) {
             scroller.x = target
         } completion: {
-            guard target != 0, scroller.x == target else { return }
+            guard n != 0, scroller.x == target else { return }
             var t = Transaction()
             t.disablesAnimations = true
             withTransaction(t) {
                 scroller.x = 0
-                onStep(target > 0 ? -1 : 1)
+                onStep(-n)
             }
         }
     }
