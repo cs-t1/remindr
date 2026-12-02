@@ -87,7 +87,7 @@ private struct WeekGrid: View {
     @State var drag: WeekDrag?
     var onStep: (Int) -> Void = { _ in }
     @State private var pinchBase: Double?
-    @State private var scrollX: CGFloat = 0
+    @State private var scroller = Scroller()
     private let gutter: CGFloat = 44
     private let buffer = 1
 
@@ -104,35 +104,36 @@ private struct WeekGrid: View {
             }
         }
         .fixedSize(horizontal: true, vertical: false)
-        .offset(x: scrollX - CGFloat(buffer) * colW)
+        .modifier(Shifted(scroller: scroller, base: -CGFloat(buffer) * colW))
         .frame(width: colW * CGFloat(count), alignment: .leading)
         .clipped()
     }
 
     private func scroll(_ dx: CGFloat, _ colW: CGFloat) {
         guard drag == nil else { return }
-        var x = scrollX + dx
+        var x = scroller.x + dx
         var steps = 0
         while x > colW { x -= colW; steps -= 1 }
         while x < -colW { x += colW; steps += 1 }
         var t = Transaction()
         t.disablesAnimations = true
         withTransaction(t) {
-            scrollX = x
+            scroller.x = x
             if steps != 0 { onStep(steps) }
         }
     }
 
     private func settle(_ colW: CGFloat) {
-        let target: CGFloat = scrollX > colW / 2 ? colW : scrollX < -colW / 2 ? -colW : 0
+        let x = scroller.x
+        let target: CGFloat = x > colW / 2 ? colW : x < -colW / 2 ? -colW : 0
         withAnimation(.snappy(duration: 0.28)) {
-            scrollX = target
+            scroller.x = target
         } completion: {
-            guard target != 0, scrollX == target else { return }
+            guard target != 0, scroller.x == target else { return }
             var t = Transaction()
             t.disablesAnimations = true
             withTransaction(t) {
-                scrollX = 0
+                scroller.x = 0
                 onStep(target > 0 ? -1 : 1)
             }
         }
@@ -226,7 +227,7 @@ private struct WeekGrid: View {
                             Spacer().frame(width: gutter, height: 1)
                         }
                         if let todayIndex {
-                            NowLine(time: now, x: CGFloat(todayIndex - buffer) * colW + scrollX, column: colW, width: colW * CGFloat(count), gutter: gutter)
+                            NowLine(time: now, scroller: scroller, base: CGFloat(todayIndex - buffer) * colW, column: colW, width: colW * CGFloat(count), gutter: gutter)
                                 .frame(height: 12)
                                 .offset(y: nowY - 6)
                                 .allowsHitTesting(false)
@@ -604,14 +605,31 @@ private struct AllDayBanner: View {
     }
 }
 
+@MainActor
+@Observable
+private final class Scroller {
+    var x: CGFloat = 0
+}
+
+private struct Shifted: ViewModifier {
+    let scroller: Scroller
+    let base: CGFloat
+
+    func body(content: Content) -> some View {
+        content.offset(x: base + scroller.x)
+    }
+}
+
 private struct NowLine: View {
     let time: Date
-    let x: CGFloat
+    let scroller: Scroller
+    let base: CGFloat
     let column: CGFloat
     let width: CGFloat
     let gutter: CGFloat
 
     var body: some View {
+        let x = base + scroller.x
         let from = max(0, x)
         let to = min(width, x + column)
         HStack(spacing: 0) {

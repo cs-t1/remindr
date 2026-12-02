@@ -303,11 +303,28 @@ final class Store {
 
     // MARK: Rearranging
 
+    private struct RuleKey: Hashable {
+        let id: String
+        let title: String
+        let notes: String?
+        let start: Date
+        let end: Date
+        let started: Bool
+        let ended: Bool
+    }
+
+    @ObservationIgnored private var ruleCache: [RuleKey: FlexRule] = [:]
+
     func rule(_ e: Event) -> FlexRule {
-        FlexRules.classify(
+        let key = RuleKey(id: e.id, title: e.title, notes: e.rawNotes, start: e.start, end: e.end, started: e.start <= now, ended: e.end <= now)
+        if let r = ruleCache[key] { return r }
+        let r = FlexRules.classify(
             title: e.title, description: e.rawNotes, start: e.start, end: e.end, now: now,
             recurring: e.recurring, withPeople: e.guests || e.reply != nil, call: e.meet != nil, readOnly: !e.writable
         )
+        if ruleCache.count > 4000 { ruleCache.removeAll() }
+        ruleCache[key] = r
+        return r
     }
 
     func reflow(_ moves: [(Event, Date, Date)]) {
