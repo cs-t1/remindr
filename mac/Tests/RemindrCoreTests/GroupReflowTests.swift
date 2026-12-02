@@ -60,3 +60,24 @@ private let errand = [
     #expect(GroupMarker.read(notes) == GroupTag(id: "gabc23", secondary: true))
     #expect(GroupMarker.write(notes, nil) == "[energy: low]\nbring ID")
 }
+
+@Test func aGroupJumpsPastLunchWhenLunchHasNowhereToGo() {
+    let day = [
+        Member(id: 1, span: Span(h(8, 10), h(8, 55)), flex: .attached, group: "g"),
+        Member(id: 2, span: Span(h(9), h(10, 30)), flex: .free, group: "g"),
+        Member(id: 3, span: Span(h(10, 45), h(11, 30)), flex: .attached, group: "g"),
+        Member(id: 4, span: Span(h(12), h(13)), flex: .flexible, limits: Limits(window: Span(h(11, 30), h(14, 30)), minLength: 30)),
+    ]
+    #expect(!GroupReflow.plan(day, held: 2, edit: .move, delta: 180).ok)
+    let r = GroupReflow.reach(day, held: 2, edit: .move, delta: 180)
+    #expect(r.plan.ok)
+    #expect(r.passed == 4)
+    #expect(r.delta > 180)
+    #expect(r.plan.placed[4]!.end <= r.plan.placed[1]!.start)
+}
+
+@Test func reachLeavesWorkingMovesAlone() {
+    let r = GroupReflow.reach(errand, held: 2, edit: .move, delta: 60)
+    #expect(r.delta == 60)
+    #expect(r.passed == nil)
+}

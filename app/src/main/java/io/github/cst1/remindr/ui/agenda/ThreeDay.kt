@@ -483,7 +483,7 @@ private fun DayColumn(
     var selected by remember(day) { mutableStateOf<Long?>(null) }
     var drag by remember(day) { mutableStateOf<Drag?>(null) }
     var held by remember(day) { mutableStateOf<Map<Long, Span>?>(null) }
-    fun planFor(d: Drag): Plan = GroupReflow.plan(
+    fun planFor(d: Drag): Plan = GroupReflow.reach(
         members, d.id,
         when (d.mode) {
             DragMode.MOVE -> Edit.MOVE
@@ -491,7 +491,7 @@ private fun DayColumn(
             DragMode.BOTTOM -> Edit.END
         },
         Reflow.snap(d.dy / hourPx * 60.0),
-    )
+    ).plan
     val preview = drag?.let(::planFor)
     val limitHit = preview?.limit
     val lifted = drag?.let { d -> GroupReflow.groupOf(members, d.id).map { it.id }.toSet() }.orEmpty()

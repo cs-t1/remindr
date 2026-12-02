@@ -76,4 +76,27 @@ class GroupReflowTest {
         assertEquals(Span(h(9, 30), h(10, 30)), p.placed[1])
         assertEquals(Span(h(10, 30), h(11, 30)), p.placed[2])
     }
+
+    @Test
+    fun aGroupJumpsPastLunchWhenLunchHasNowhereToGo() {
+        val day = listOf(
+            Member(1, Span(h(8, 10), h(8, 55)), Flex.ATTACHED, group = "g"),
+            Member(2, Span(h(9), h(10, 30)), Flex.FREE, group = "g"),
+            Member(3, Span(h(10, 45), h(11, 30)), Flex.ATTACHED, group = "g"),
+            Member(4, Span(h(12), h(13)), Flex.FLEXIBLE, Limits(window = Span(h(11, 30), h(14, 30)), minLength = 30)),
+        )
+        assertFalse(GroupReflow.plan(day, 2, Edit.MOVE, 180).ok)
+        val r = GroupReflow.reach(day, 2, Edit.MOVE, 180)
+        assertTrue(r.plan.ok)
+        assertEquals(4L, r.passed)
+        assertTrue(r.delta > 180)
+        assertTrue(r.plan.placed.getValue(4).end <= r.plan.placed.getValue(1).start)
+    }
+
+    @Test
+    fun reachLeavesWorkingMovesAlone() {
+        val r = GroupReflow.reach(errand, 2, Edit.MOVE, 60)
+        assertEquals(60, r.delta)
+        assertEquals(null, r.passed)
+    }
 }

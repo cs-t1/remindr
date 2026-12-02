@@ -283,7 +283,8 @@ private struct WeekGrid: View {
         }
         guard let heldIndex = pool.firstIndex(where: { $0.0.id == held.id }) else { return nil }
         let delta = Reflow.snap(drag.minutes)
-        let r = GroupReflow.plan(members, held: heldIndex, edit: drag.edit, delta: delta)
+        let reach = GroupReflow.reach(members, held: heldIndex, edit: drag.edit, delta: delta)
+        let r = reach.plan
         let lead = pool[r.lead].0
         if rules[r.lead].flex == .fixed {
             p.note = "\(lead.title) stays put: \(rules[r.lead].why)"
@@ -299,7 +300,7 @@ private struct WeekGrid: View {
             p.note = refusal(r, pool.map(\.0), members, rules)
             return p
         }
-        p.note = limitNote(r.limit, rules[r.lead], lead)
+        p.note = reach.passed.map { "Jumps past \(pool[$0].0.title)" } ?? limitNote(r.limit, rules[r.lead], lead)
         for (i, pair) in pool.enumerated() {
             guard let s = p.spans[pair.0.id], s.start != pair.1.start || s.end != pair.1.end else { continue }
             p.moves.append((pair.1, s.start, s.end))

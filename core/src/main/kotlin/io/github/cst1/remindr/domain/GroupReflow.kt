@@ -20,6 +20,8 @@ data class Plan(
     val ok: Boolean get() = blocker == null
 }
 
+data class Reach(val plan: Plan, val delta: Int, val passed: Long?)
+
 object GroupReflow {
     private fun Span.shift(by: Int) = Span(start + by, end + by)
 
@@ -92,5 +94,18 @@ object GroupReflow {
             }
         }
         return Plan(placed, null, null, limit, lead.id)
+    }
+
+    fun reach(members: List<Member>, held: Long, edit: Edit, delta: Int, dayStart: Int = 0, dayEnd: Int = Reflow.DAY, range: Int = 240): Reach {
+        val p = plan(members, held, edit, delta, dayStart, dayEnd)
+        if (p.ok || edit != Edit.MOVE || delta == 0 || p.refusal == Refusal.ATTACHED) return Reach(p, delta, null)
+        val dir = if (delta > 0) 1 else -1
+        var k = Reflow.STEP
+        while (k <= range) {
+            val q = plan(members, held, edit, delta + dir * k, dayStart, dayEnd)
+            if (q.ok) return Reach(q, delta + dir * k, p.blocker)
+            k += Reflow.STEP
+        }
+        return Reach(p, delta, null)
     }
 }
