@@ -368,7 +368,10 @@ private struct WeekGrid: View {
         }
         guard let heldIndex = pool.firstIndex(where: { $0.0.id == held.id }) else { return nil }
         let overlap = NSEvent.modifierFlags.contains(.option)
-        if overlap { members = GroupReflow.groupOf(members, heldIndex) }
+        let ownMembers = GroupReflow.groupOf(members, heldIndex)
+        let ownIds = Set(ownMembers.map(\.id))
+        let ownSpan = Span(ownMembers.map(\.span.start).min()!, ownMembers.map(\.span.end).max()!)
+        members = overlap ? ownMembers : members.filter { ownIds.contains($0.id) || $0.flex != .fixed || !$0.span.overlaps(ownSpan) }
         let delta = Reflow.snap(drag.minutes)
         let reach = GroupReflow.reach(members, held: heldIndex, edit: drag.edit, delta: delta, dayEnd: horizon)
         let r = reach.plan
@@ -510,7 +513,7 @@ private struct WeekGrid: View {
     private func refusal(_ r: GroupPlan, _ events: [Event], _ members: [Member], _ rules: [FlexRule]) -> String {
         let b = r.blocker!
         let title = events[b].title
-        let l = members[b].limits
+        let l = members.first { $0.id == b }?.limits ?? Limits()
         switch r.refusal {
         case .wall: return "\(title) stays put: \(rules[b].why)"
         case .outOfDay: return b == r.lead ? "That would leave the day" : "No room: \(title) would be pushed out of the day"
