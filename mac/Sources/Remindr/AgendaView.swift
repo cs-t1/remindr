@@ -702,6 +702,7 @@ private struct DayColumn: View {
 }
 
 private struct BehindBlock: View {
+    @Environment(\.colorScheme) private var scheme
     let event: Event
     var lifted = false
     var refused = false
@@ -724,7 +725,7 @@ private struct BehindBlock: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 3)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-        .background(tint.opacity(lifted ? 0.2 : 0.09), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .background(tint.deep(scheme).opacity(lifted ? 0.75 : scheme == .dark ? 0.45 : 0.3), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(tint.opacity(lifted ? 0.8 : 0.4), style: StrokeStyle(lineWidth: lifted ? 1.5 : 1, dash: [3, 3])))
         .overlay(alignment: .top) { if resizable { ResizeHandle(edit: .start, resize: resize, end: end) } }
         .overlay(alignment: .bottom) { if resizable { ResizeHandle(edit: .end, resize: resize, end: end) } }
@@ -774,8 +775,8 @@ private struct ShortTag: View {
         }
         .lineLimit(1)
         .padding(.trailing, 4)
-        .background(event.color.opacity(scheme == .dark ? 0.5 : 0.28))
-        .background(Theme.canvas)
+        .foregroundStyle(event.color.ink(scheme))
+        .background(event.color.deep(scheme, lift: true))
         .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
         .opacity(past || event.declined ? 0.5 : 1)
         .contentShape(Rectangle())
@@ -820,7 +821,8 @@ private struct AllDayBanner: View {
             .lineLimit(1)
             .padding(.horizontal, 6)
             .frame(maxWidth: .infinity, minHeight: 17, alignment: .leading)
-            .background(event.color.opacity(scheme == .dark ? 0.55 : 0.3), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+            .foregroundStyle(event.color.ink(scheme))
+            .background(event.color.deep(scheme, lift: true), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
             .opacity(event.declined ? 0.5 : 1)
             .contentShape(Rectangle())
             .onTapGesture { detail = true }
@@ -938,7 +940,7 @@ private struct WeekEvent: View {
                         Text(lifted ? label : Fmt.time.string(from: event.start))
                             .font(.system(size: 10, weight: .semibold))
                             .monospacedDigit()
-                            .foregroundStyle(dark ? Color.white.opacity(0.85) : tint)
+                            .foregroundStyle(dark ? Color.white.opacity(0.8) : tint.ink(scheme).opacity(0.85))
                         if event.meet != nil { Image(systemName: "video.fill").font(.system(size: 7.5)).foregroundStyle(.secondary) }
                         Spacer(minLength: 0)
                         badges
@@ -959,8 +961,8 @@ private struct WeekEvent: View {
             .padding(.vertical, compact ? 0 : 3)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: compact ? .leading : .topLeading)
         }
-        .foregroundStyle(.primary)
-        .background(tint.opacity(event.declined ? 0.1 : lifted ? (dark ? 0.62 : 0.34) : (dark ? 0.42 : 0.2)))
+        .foregroundStyle(tint.ink(scheme))
+        .background(event.declined ? tint.opacity(0.1) : tint.deep(scheme, lift: lifted))
         .background(Theme.canvas)
         .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
         .overlay {

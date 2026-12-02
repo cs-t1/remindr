@@ -57,18 +57,40 @@ final class Nav {
 }
 
 enum Theme {
-    static let canvas = shade(light: 1.0, dark: 0.115)
-    static let sidebar = shade(light: 0.955, dark: 0.15)
-    static let today = shade(light: 0.975, dark: 0.145)
-    static let card = shade(light: 1.0, dark: 0.19)
+    static let canvas = shade(light: 1.0, dark: 0.07)
+    static let sidebar = shade(light: 0.955, dark: 0.105)
+    static let today = shade(light: 0.975, dark: 0.1)
+    static let card = shade(light: 1.0, dark: 0.15)
     static let line = Color(nsColor: NSColor(name: nil) { a in
-        dark(a) ? NSColor(white: 1, alpha: 0.075) : NSColor(white: 0, alpha: 0.08)
+        dark(a) ? NSColor(white: 1, alpha: 0.065) : NSColor(white: 0, alpha: 0.08)
     })
 
     static func dark(_ a: NSAppearance) -> Bool { a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
 
     static func shade(light: CGFloat, dark d: CGFloat) -> Color {
         Color(nsColor: NSColor(name: nil) { a in NSColor(white: dark(a) ? d : light, alpha: 1) })
+    }
+}
+
+extension Color {
+    private var hsb: (CGFloat, CGFloat, CGFloat) {
+        let ns = NSColor(self).usingColorSpace(.sRGB) ?? .gray
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        ns.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        return (h, s, b)
+    }
+
+    func deep(_ scheme: ColorScheme, lift: Bool = false) -> Color {
+        let (h, s, b) = hsb
+        if scheme == .dark {
+            return Color(hue: h, saturation: min(1, s * 0.9 + 0.1), brightness: b * (lift ? 0.62 : 0.46))
+        }
+        return Color(hue: h, saturation: min(1, s * (lift ? 0.5 : 0.36)), brightness: min(1, 0.9 + b * 0.08))
+    }
+
+    func ink(_ scheme: ColorScheme) -> Color {
+        let (h, s, b) = hsb
+        return scheme == .dark ? .white : Color(hue: h, saturation: min(1, s * 1.1), brightness: b * 0.42)
     }
 }
 
@@ -390,6 +412,7 @@ private struct UpcomingDay: View {
     let day: Date
     let items: [Event]
     let now: Date
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let cal = Calendar.current
@@ -408,10 +431,10 @@ private struct UpcomingDay: View {
                         Text(e.title)
                             .font(.system(size: 10, weight: .semibold))
                             .lineLimit(1)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(e.color.ink(scheme))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(e.color.opacity(0.9), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            .background(e.color.deep(scheme, lift: true), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                     }
                 }
             }
@@ -601,6 +624,7 @@ private struct MonthCell: View {
     let events: [Event]
     let height: CGFloat
     let now: Date
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let cal = Calendar.current
@@ -625,7 +649,8 @@ private struct MonthCell: View {
                         .lineLimit(1)
                         .padding(.horizontal, 4)
                         .frame(maxWidth: .infinity, minHeight: 13, alignment: .leading)
-                        .background(e.color.opacity(0.4), in: RoundedRectangle(cornerRadius: 3))
+                        .foregroundStyle(e.color.ink(scheme))
+                        .background(e.color.deep(scheme), in: RoundedRectangle(cornerRadius: 3))
                 } else {
                     HStack(spacing: 4) {
                         Circle().fill(e.color).frame(width: 5, height: 5)
