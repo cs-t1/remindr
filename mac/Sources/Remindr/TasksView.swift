@@ -34,53 +34,84 @@ struct TasksView: View {
     var body: some View {
         let shown = store.tasks.filter { list == nil || $0.listId == list }
         let groups = Dictionary(grouping: shown) { Group.of($0) }
-        ScrollView {
-            VStack(alignment: .leading, spacing: 6) {
-                if store.reminderAccess == .denied {
-                    Card {
-                        Text("remindr can't see your reminders").font(.headline)
-                        Text("Allow it in System Settings › Privacy & Security › Reminders. Your Nextcloud task lists show up once your Nextcloud account has Reminders turned on under Internet Accounts.").font(.callout)
-                        HStack {
-                            Button("Open Privacy Settings") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Reminders")!) }
-                            Button("Internet Accounts") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Internet-Accounts-Settings.extension")!) }
+        let present = Group.allCases.filter { !(groups[$0] ?? []).isEmpty }
+        GeometryReader { geo in
+            let cols = max(1, min(present.count, Int((geo.size.width - 48) / 320)))
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if store.reminderAccess == .denied {
+                        Card {
+                            Text("remindr can't see your reminders").font(.headline)
+                            Text("Allow it in System Settings › Privacy & Security › Reminders. Your Nextcloud task lists show up once your Nextcloud account has Reminders turned on under Internet Accounts.").font(.callout)
+                            HStack {
+                                Button("Open Privacy Settings") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Reminders")!) }
+                                Button("Internet Accounts") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Internet-Accounts-Settings.extension")!) }
+                            }
                         }
-                    }
-                } else {
-                    HStack {
-                        TextField("New task", text: $newTitle)
-                            .textFieldStyle(.roundedBorder)
-                            .onSubmit(add)
-                        Button("Add", action: add).disabled(newTitle.trimmingCharacters(in: .whitespaces).isEmpty)
-                    }
-                    if shown.isEmpty {
-                        Text("All clear").font(.title3.weight(.semibold)).padding(.top, 24)
-                        Text("Nothing open in \(list == nil ? "your lists" : "this list").").foregroundStyle(.secondary)
-                    }
-                    ForEach(Group.allCases, id: \.self) { g in
-                        if let items = groups[g], !items.isEmpty {
-                            SectionHeader(title: g.title, detail: "\(items.count)")
-                            ForEach(items.sorted { ($0.due ?? .distantFuture, $0.title) < ($1.due ?? .distantFuture, $1.title) }) { t in
-                                TaskRow(task: t, overdue: g == .overdue, showList: list == nil && store.lists.count > 1)
+                        .frame(maxWidth: 640, alignment: .leading)
+                    } else {
+                        HStack {
+                            TextField("New task", text: $newTitle)
+                                .textFieldStyle(.roundedBorder)
+                                .onSubmit(add)
+                            Button("Add", action: add).disabled(newTitle.trimmingCharacters(in: .whitespaces).isEmpty)
+                            if store.lists.count > 1 {
+                                Picker("", selection: $list) {
+                                    Text("All lists").tag(String?.none)
+                                    ForEach(store.lists, id: \.calendarIdentifier) { l in Text(l.title).tag(String?.some(l.calendarIdentifier)) }
+                                }
+                                .labelsHidden()
+                                .fixedSize()
+                            }
+                        }
+                        .frame(maxWidth: 640, alignment: .leading)
+                        if shown.isEmpty {
+                            Text("All clear").font(.title3.weight(.semibold)).padding(.top, 24)
+                            Text("Nothing open in \(list == nil ? "your lists" : "this list").").foregroundStyle(.secondary)
+                        }
+                        HStack(alignment: .top, spacing: 14) {
+                            ForEach(Array(Self.columns(present, groups.mapValues(\.count), cols).enumerated()), id: \.offset) { _, col in
+                                VStack(alignment: .leading, spacing: 14) {
+                                    ForEach(col, id: \.self) { g in
+                                        let items = groups[g] ?? []
+                                        VStack(alignment: .leading, spacing: 6) {
+                                            SectionHeader(title: g.title, detail: "\(items.count)")
+                                            ForEach(items.sorted { ($0.due ?? .distantFuture, $0.title) < ($1.due ?? .distantFuture, $1.title) }) { t in
+                                                TaskRow(task: t, overdue: g == .overdue, showList: list == nil && store.lists.count > 1)
+                                            }
+                                        }
+                                        .padding(cols > 1 ? 12 : 0)
+                                        .background(cols > 1 ? Theme.sidebar : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .topLeading)
                             }
                         }
                     }
                 }
-            }
-            .padding(24)
-            .frame(maxWidth: 760, alignment: .leading)
-            .frame(maxWidth: .infinity)
-        }
-        .navigationTitle("Tasks")
-        .toolbar {
-            if store.lists.count > 1 {
-                ToolbarItem {
-                    Picker("List", selection: $list) {
-                        Text("All lists").tag(String?.none)
-                        ForEach(store.lists, id: \.calendarIdentifier) { l in Text(l.title).tag(String?.some(l.calendarIdentifier)) }
-                    }
-                }
+                .padding(24)
+                .frame(maxWidth: cols == 1 ? 760 : .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity)
             }
         }
+    }
+
+    private static func columns(_ groups: [Group], _ counts: [Group: Int], _ n: Int) -> [[Group]] {
+        guard n > 1 else { return [groups] }
+        let weight = { (g: Group) in (counts[g] ?? 0) + 2 }
+        let total = groups.map(weight).reduce(0, +)
+        var out: [[Group]] = [[]]
+        var sum = 0
+        for (i, g) in groups.enumerated() {
+            let left = groups.count - i
+            let open = n - out.count
+            if !out[out.count - 1].isEmpty && open > 0 && (sum + weight(g) / 2 > total * out.count / n || left <= open) {
+                out.append([])
+            }
+            out[out.count - 1].append(g)
+            sum += weight(g)
+        }
+        return out
     }
 
     private func add() {

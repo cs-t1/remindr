@@ -55,8 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 struct RemindrApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var store: Store
-    @State private var pane: Pane = .today
-    @State private var quickAdd = false
+    @State private var nav = Nav()
 
     init() {
         let args = CommandLine.arguments
@@ -104,20 +103,29 @@ struct RemindrApp: App {
 
     var body: some Scene {
         Window("remindr", id: "main") {
-            RootView(pane: $pane, quickAdd: $quickAdd)
+            MainShell()
                 .environment(store)
+                .environment(nav)
                 .task { await store.start() }
-                .frame(minWidth: 820, minHeight: 560)
+                .frame(minWidth: 980, minHeight: 600)
         }
-        .defaultSize(width: 1120, height: 760)
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1360, height: 860)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("Quick Add") { pane = pane == .plan ? .today : pane; quickAdd = true }.keyboardShortcut("n")
+                Button("Quick Add") { nav.quickAdd = true }.keyboardShortcut("n")
             }
             CommandMenu("Go") {
                 ForEach(Array(Pane.allCases.enumerated()), id: \.element) { i, p in
-                    Button(p.title) { pane = p }.keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
+                    Button(p == .agenda ? "Calendar" : p.title) { nav.pane = p }.keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
                 }
+                Divider()
+                ForEach(CalMode.allCases) { m in
+                    Button(m.title) { nav.pane = .agenda; nav.mode = m }
+                }
+                Button("Today") { nav.show(Date()) }.keyboardShortcut("t", modifiers: [.command, .shift])
+                Button("Previous") { nav.shift(-1) }.keyboardShortcut(.leftArrow, modifiers: .command)
+                Button("Next") { nav.shift(1) }.keyboardShortcut(.rightArrow, modifiers: .command)
                 Divider()
                 Button("Refresh") { store.reload() }.keyboardShortcut("r")
                 Button("Floating Timer") { delegate.toggleTimer() }.keyboardShortcut("t")
@@ -125,7 +133,7 @@ struct RemindrApp: App {
         }
 
         MenuBarExtra {
-            MenuBarContent(openMain: { pane = .today }, toggleTimer: delegate.toggleTimer)
+            MenuBarContent(openMain: { nav.show(Date()) }, toggleTimer: delegate.toggleTimer)
                 .environment(store)
         } label: {
             MenuBarLabel().environment(store)
@@ -134,42 +142,6 @@ struct RemindrApp: App {
         Settings {
             SettingsView().environment(store)
         }
-    }
-}
-
-struct RootView: View {
-    @Environment(Store.self) private var store
-    @Binding var pane: Pane
-    @Binding var quickAdd: Bool
-
-    var body: some View {
-        NavigationSplitView {
-            List(Pane.allCases, selection: Binding(get: { pane }, set: { if let p = $0 { pane = p } })) { p in
-                Label(p.title, systemImage: p.symbol).tag(p)
-            }
-            .navigationSplitViewColumnWidth(min: 160, ideal: 180)
-        } detail: {
-            Group {
-                switch pane {
-                case .today: TodayView()
-                case .agenda: AgendaView()
-                case .tasks: TasksView()
-                case .plan: PlanView()
-                }
-            }
-            .toolbar {
-                if pane != .plan {
-                    ToolbarItem {
-                        Button { quickAdd.toggle() } label: { Label("Quick Add", systemImage: "plus") }
-                            .popover(isPresented: $quickAdd, arrowEdge: .bottom) { QuickAddPopover(done: { quickAdd = false }) }
-                    }
-                }
-                ToolbarItem {
-                    Button { store.reload() } label: { Label("Refresh", systemImage: "arrow.clockwise") }
-                }
-            }
-        }
-        .overlay(alignment: .bottom) { Toast() }
     }
 }
 

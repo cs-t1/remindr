@@ -7,17 +7,29 @@ enum Shots {
     static func render(store: Store, to dir: URL) {
         _ = NSApplication.shared
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        func shell(_ pane: Pane, _ mode: CalMode = .week, drag: WeekDrag? = nil, search: String = "") -> AnyView {
+            let nav = Nav()
+            nav.pane = pane
+            nav.mode = mode
+            nav.search = search
+            return AnyView(MainShell(preview: drag).environment(nav))
+        }
+        let wide = CGSize(width: 1360, height: 860)
         let views: [(String, AnyView, CGSize)] = [
-            ("today", AnyView(TodayView()), CGSize(width: 820, height: 900)),
-            ("agenda", AnyView(AgendaView()), CGSize(width: 900, height: 800)),
-            ("week", AnyView(AgendaView(week: true)), CGSize(width: 940, height: 760)),
-            ("week-drag", AnyView(AgendaView(week: true, drag: WeekDrag(id: "s42", edit: .move, minutes: 62, days: 0))), CGSize(width: 940, height: 760)),
-            ("week-refused", AnyView(AgendaView(week: true, drag: WeekDrag(id: "s42", edit: .move, minutes: 185, days: 0))), CGSize(width: 940, height: 760)),
-            ("week-resize", AnyView(AgendaView(week: true, drag: WeekDrag(id: "s42", edit: .end, minutes: 30, days: 0))), CGSize(width: 940, height: 760)),
-            ("week-nextday", AnyView(AgendaView(week: true, drag: WeekDrag(id: "s42", edit: .move, minutes: 420, days: -1))), CGSize(width: 940, height: 760)),
+            ("week", shell(.agenda), wide),
+            ("day", shell(.agenda, .day), wide),
+            ("month", shell(.agenda, .month), wide),
+            ("list", shell(.agenda, .list), wide),
+            ("search", shell(.agenda, search: "lunch"), wide),
+            ("today", shell(.today), wide),
+            ("tasks", shell(.tasks), wide),
+            ("tasks-narrow", shell(.tasks), CGSize(width: 980, height: 700)),
+            ("plan", shell(.plan), wide),
+            ("week-drag", shell(.agenda, drag: WeekDrag(id: "s42", edit: .move, minutes: 62, days: 0)), wide),
+            ("week-refused", shell(.agenda, drag: WeekDrag(id: "s42", edit: .move, minutes: 185, days: 0)), wide),
+            ("week-resize", shell(.agenda, drag: WeekDrag(id: "s42", edit: .end, minutes: 30, days: 0)), wide),
+            ("week-nextday", shell(.agenda, drag: WeekDrag(id: "s42", edit: .move, minutes: 420, days: -1)), wide),
             ("detail", AnyView(store.events.first { $0.id == "s42" }.map { EventDetail(event: $0, dismiss: {}) }), CGSize(width: 340, height: 330)),
-            ("tasks", AnyView(TasksView()), CGSize(width: 820, height: 640)),
-            ("plan", AnyView(PlanView()), CGSize(width: 820, height: 600)),
             ("timer", AnyView(TimerFace(now: Date(), close: {}).frame(width: 300, height: 132)), CGSize(width: 300, height: 132)),
         ]
         for scheme in [ColorScheme.light, .dark] {

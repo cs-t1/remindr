@@ -3,60 +3,30 @@ import SwiftUI
 
 struct AgendaView: View {
     @Environment(Store.self) private var store
-    @State private var week: Bool
-
-    private let preview: WeekDrag?
-
-    init(week: Bool = false, drag: WeekDrag? = nil) {
-        _week = State(initialValue: week)
-        preview = drag
-    }
-
-    @State private var anchor = Calendar.current.startOfDay(for: Date())
+    @Environment(Nav.self) private var nav
+    var drag: WeekDrag?
     @AppStorage("hourHeight") private var hourHeight = 52.0
 
     var body: some View {
         let cal = Calendar.current
-        VStack(spacing: 0) {
-            HStack {
-                Text(title()).font(.title2.weight(.semibold))
-                Spacer()
-                Button { shift(-1) } label: { Image(systemName: "chevron.left") }
-                Button("Today") { anchor = cal.startOfDay(for: Date()) }
-                Button { shift(1) } label: { Image(systemName: "chevron.right") }
-                Picker("", selection: $week) {
-                    Text("List").tag(false)
-                    Text("Week").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 140)
-            }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 12)
-            if week {
-                WeekGrid(start: weekStart(), hourHeight: $hourHeight, drag: preview)
-            } else {
-                AgendaList(from: anchor)
+        if !nav.search.trimmingCharacters(in: .whitespaces).isEmpty {
+            SearchResults(query: nav.search)
+        } else {
+            switch nav.mode {
+            case .day, .week:
+                let start = nav.gridStart
+                let count = nav.mode == .day ? 1 : 7
+                let end = cal.date(byAdding: .day, value: count, to: start)!
+                WeekGrid(start: start, count: count, hourHeight: $hourHeight, drag: drag, onStep: { n in withAnimation(.snappy(duration: 0.22)) { nav.scroll(n) } })
+                    .overlay(alignment: .topTrailing) {
+                        if store.now >= start && store.now < end { NextCard().padding(.top, 6).padding(.trailing, 10) }
+                    }
+            case .month:
+                MonthGrid()
+            case .list:
+                AgendaList(from: nav.anchor)
             }
         }
-        .navigationTitle("Agenda")
-    }
-
-    private func weekStart() -> Date {
-        let cal = Calendar.current
-        return cal.dateInterval(of: .weekOfYear, for: anchor)?.start ?? anchor
-    }
-
-    private func shift(_ n: Int) {
-        anchor = Calendar.current.date(byAdding: .day, value: n * (week ? 7 : 30), to: anchor)!
-    }
-
-    private func title() -> String {
-        let cal = Calendar.current
-        let start = week ? weekStart() : anchor
-        let end = cal.date(byAdding: .day, value: week ? 6 : 29, to: start)!
-        if cal.isDate(start, equalTo: end, toGranularity: .month) { return Fmt.month.string(from: start) }
-        return "\(start.formatted(.dateTime.month(.abbreviated))) – \(Fmt.month.string(from: end))"
     }
 }
 
@@ -112,66 +82,74 @@ private struct DragPreview {
 private struct WeekGrid: View {
     @Environment(Store.self) private var store
     let start: Date
+    var count = 7
     @Binding var hourHeight: Double
     @State var drag: WeekDrag?
+    var onStep: (Int) -> Void = { _ in }
     @State private var pinchBase: Double?
-    private let gutter: CGFloat = 52
+    private let gutter: CGFloat = 44
 
     var body: some View {
         let cal = Calendar.current
-        let days = (0..<7).map { cal.date(byAdding: .day, value: $0, to: start)! }
+        let days = (0..<count).map { cal.date(byAdding: .day, value: $0, to: start)! }
         let events = store.visible
-        let nowHour = cal.component(.hour, from: store.now)
+        let now = store.now
+        let todayIndex = days.firstIndex { cal.isDateInToday($0) }
+        let nowY = now.timeIntervalSince(cal.startOfDay(for: now)) / 3600 * hourHeight
         let preview = drag.flatMap { plan($0, days: days, events: events) }
+        let allDays = days.map { d in events.filter { $0.occurs(on: d) && ($0.allDay || $0.covers(d)) } }
         VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 0) {
-                Spacer().frame(width: gutter, height: 1)
+            HStack(spacing: 0) {
+                Spacer().frame(width: gutter)
                 ForEach(days, id: \.self) { d in
-                    let today = cal.isDateInToday(d)
-                    let allDay = events.filter { $0.occurs(on: d) && ($0.allDay || $0.covers(d)) }
-                    VStack(spacing: 4) {
-                        HStack(spacing: 6) {
-                            Text(d.formatted(.dateTime.weekday(.abbreviated))).font(.subheadline).foregroundStyle(today ? Color.accentColor : .secondary)
-                            Text("\(cal.component(.day, from: d))")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(today ? Color.white : .primary)
-                                .frame(minWidth: 24, minHeight: 24)
-                                .background(today ? Color.accentColor : .clear, in: Circle())
-                        }
-                        ForEach(allDay.prefix(2)) { e in
-                            Text(e.title)
-                                .font(.caption2.weight(.medium))
-                                .lineLimit(1)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(e.color.opacity(0.3), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                        }
-                        if allDay.count > 2 {
-                            Text("+\(allDay.count - 2) more").font(.caption2).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 6)
-                        }
-                    }
-                    .padding(.horizontal, 2)
-                    .frame(maxWidth: .infinity)
+                    DayHeader(day: d, wide: count == 1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .overlay(alignment: .leading) { Rectangle().fill(Theme.line).frame(width: 1) }
                 }
+                Spacer().frame(width: gutter)
             }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 8)
-            .fixedSize(horizontal: false, vertical: true)
-            Divider()
+            .frame(height: 46)
+            if allDays.contains(where: { !$0.isEmpty }) {
+                HStack(alignment: .top, spacing: 0) {
+                    Text("all-day")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.secondary)
+                        .frame(width: gutter - 6, alignment: .trailing)
+                        .padding(.trailing, 6)
+                        .padding(.top, 5)
+                    ForEach(Array(days.enumerated()), id: \.element) { i, _ in
+                        VStack(spacing: 2) {
+                            ForEach(allDays[i].prefix(3)) { AllDayBanner(event: $0) }
+                            if allDays[i].count > 3 {
+                                Text("+\(allDays[i].count - 3) more").font(.system(size: 9.5)).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 6)
+                            }
+                        }
+                        .padding(3)
+                        .frame(maxWidth: .infinity, alignment: .top)
+                        .overlay(alignment: .leading) { Rectangle().fill(Theme.line).frame(width: 1) }
+                    }
+                    Spacer().frame(width: gutter)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            Rectangle().fill(Theme.line).frame(height: 1)
             ScrollViewReader { proxy in
                 ScrollView {
                     ZStack(alignment: .topLeading) {
+                        HStack(spacing: 0) {
+                            Spacer().frame(width: gutter)
+                            ForEach(days, id: \.self) { d in
+                                (cal.isDateInToday(d) ? Theme.today : Color.clear).frame(maxWidth: .infinity)
+                            }
+                            Spacer().frame(width: gutter)
+                        }
                         VStack(spacing: 0) {
                             ForEach(0..<24, id: \.self) { h in
+                                let hidden = h == 0 || (todayIndex != nil && abs(nowY - Double(h) * hourHeight) < 11)
                                 HStack(alignment: .top, spacing: 0) {
-                                    Text(h == 0 ? "" : String(format: "%02d:00", h))
-                                        .font(.caption2)
-                                        .monospacedDigit()
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: gutter - 8, alignment: .trailing)
-                                        .offset(y: -6)
-                                    Rectangle().fill(.quaternary.opacity(0.6)).frame(height: 1).padding(.leading, 8)
+                                    hourLabel(h, hidden: hidden).frame(width: gutter - 8, alignment: .trailing).padding(.trailing, 8)
+                                    Rectangle().fill(Theme.line).frame(height: 1)
+                                    hourLabel(h, hidden: hidden).frame(width: gutter - 8, alignment: .leading).padding(.leading, 8)
                                 }
                                 .frame(height: hourHeight, alignment: .top)
                                 .id(h)
@@ -183,7 +161,7 @@ private struct WeekGrid: View {
                                 DayColumn(
                                     day: d, index: i, count: days.count,
                                     events: shown(on: d, events: events, preview: preview),
-                                    hourHeight: hourHeight, now: store.now,
+                                    hourHeight: hourHeight, now: now,
                                     preview: preview.flatMap { $0.to == d ? $0 : nil },
                                     dragging: drag != nil,
                                     ghosts: preview.flatMap { $0.from == d && $0.to != d ? $0.own : nil } ?? [],
@@ -191,20 +169,27 @@ private struct WeekGrid: View {
                                 )
                                 .frame(maxWidth: .infinity)
                                 .frame(height: hourHeight * 24)
-                                .background(cal.isDateInToday(d) ? Color.accentColor.opacity(0.06) : .clear)
+                                .overlay(alignment: .leading) { Rectangle().fill(Theme.line).frame(width: 1) }
                                 .zIndex(preview?.to == d ? 1 : 0)
                             }
+                            Spacer().frame(width: gutter, height: 1)
+                        }
+                        if let todayIndex {
+                            NowLine(time: now, index: todayIndex, count: days.count, gutter: gutter)
+                                .frame(height: 12)
+                                .offset(y: nowY - 6)
+                                .allowsHitTesting(false)
+                                .zIndex(3)
                         }
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.top, 8)
-                    .frame(height: hourHeight * 24 + 8, alignment: .top)
+                    .frame(height: hourHeight * 24, alignment: .top)
+                    .padding(.vertical, 8)
                 }
                 .onAppear {
                     if let d = drag, let e = events.first(where: { $0.id == d.id }) {
                         proxy.scrollTo(max(0, cal.component(.hour, from: e.start) - 2), anchor: .top)
                     } else {
-                        proxy.scrollTo(days.contains { cal.isDateInToday($0) } ? max(0, nowHour - 2) : 7, anchor: .top)
+                        proxy.scrollTo(todayIndex != nil ? max(0, cal.component(.hour, from: now) - 3) : 7, anchor: .top)
                     }
                 }
             }
@@ -215,13 +200,18 @@ private struct WeekGrid: View {
                         .foregroundStyle(preview.ok ? Color.primary : Color.white)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
-                        .background(preview.ok ? AnyShapeStyle(.regularMaterial) : AnyShapeStyle(Color.red.gradient), in: Capsule())
-                        .shadow(color: .black.opacity(0.15), radius: 8, y: 3)
+                        .background(preview.ok ? AnyShapeStyle(Theme.card) : AnyShapeStyle(Color.red.gradient), in: Capsule())
+                        .shadow(color: .black.opacity(0.2), radius: 10, y: 4)
                         .padding(.bottom, 16)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
             .animation(.snappy(duration: 0.2), value: preview?.note)
+            .background {
+                GeometryReader { geo in
+                    SwipeCatcher(step: (geo.size.width - gutter * 2) / CGFloat(count)) { n in if drag == nil { onStep(n) } }
+                }
+            }
             .gesture(
                 MagnifyGesture()
                     .onChanged { v in
@@ -232,6 +222,16 @@ private struct WeekGrid: View {
                     .onEnded { _ in pinchBase = nil }
             )
         }
+    }
+
+    private func hourLabel(_ h: Int, hidden: Bool) -> some View {
+        let date = Calendar.current.date(bySettingHour: h, minute: 0, second: 0, of: start)!
+        return Text(Fmt.hour.string(from: date))
+            .font(.system(size: 10, weight: .medium))
+            .monospacedDigit()
+            .foregroundStyle(.secondary)
+            .offset(y: -6)
+            .opacity(hidden ? 0 : 1)
     }
 
     private func timed(_ events: [Event], on d: Date) -> [Event] {
@@ -249,7 +249,7 @@ private struct WeekGrid: View {
     }
 
     private func finish() {
-        let days = (0..<7).map { Calendar.current.date(byAdding: .day, value: $0, to: start)! }
+        let days = (0..<count).map { Calendar.current.date(byAdding: .day, value: $0, to: start)! }
         defer { drag = nil }
         guard let d = drag, let p = plan(d, days: days, events: store.visible) else { return }
         if p.ok {
@@ -385,7 +385,7 @@ private struct DayColumn: View {
                     WeekEvent(
                         event: p.event, height: p.height, narrow: width * CGFloat(p.span) < 72, past: p.event.end <= now,
                         lifted: lifted, refused: lifted && preview?.ok == false, blocking: preview?.blocker == p.event.id && !lifted,
-                        wall: dragging && rule.flex == .fixed, resizable: (!dragging || lifted) && rule.flex != .fixed && rule.flex != .attached && p.height >= 28,
+                        locked: rule.flex == .fixed && p.event.end > now, resizable: (!dragging || lifted) && rule.flex != .fixed && rule.flex != .attached && p.height >= 28,
                         attached: rule.flex == .attached,
                         resize: { edit, dy in
                             drag = WeekDrag(id: p.event.id, edit: edit, minutes: dy / hourHeight * 60, days: 0)
@@ -406,15 +406,10 @@ private struct DayColumn: View {
                     .zIndex(lifted ? 2 : 0)
                 }
                 ForEach(tags, id: \.0.id) { e, y in
-                    let width = min(120, geo.size.width * 0.6)
                     ShortTag(event: e, past: e.end <= now)
-                        .frame(width: width, height: Self.tagHeight)
-                        .offset(x: geo.size.width - width - 1, y: y)
-                }
-                if cal.isDateInToday(day) {
-                    let y = now.timeIntervalSince(dayStart) / 3600 * hourHeight
-                    Rectangle().fill(.red).frame(height: 2).offset(y: y - 1)
-                    Circle().fill(.red).frame(width: 8, height: 8).offset(x: -4, y: y - 4)
+                        .frame(width: max(0, geo.size.width - 4), height: Self.tagHeight)
+                        .offset(x: 2, y: y)
+                        .zIndex(1)
                 }
             }
             .animation(.snappy(duration: 0.18), value: events.map { [$0.start, $0.end] })
@@ -495,24 +490,103 @@ private struct ShortTag: View {
     let event: Event
     let past: Bool
     @State private var detail = false
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        Text(event.title)
-            .font(.caption2.weight(.medium))
-            .lineLimit(1)
-            .padding(.horizontal, 6)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .background(event.color.opacity(0.55))
-            .background(Color(nsColor: .windowBackgroundColor))
-            .clipShape(Capsule())
-            .opacity(past ? 0.55 : 1)
-            .contentShape(Rectangle())
-            .onTapGesture { detail = true }
-            .popover(isPresented: $detail, arrowEdge: .trailing) { EventDetail(event: event, dismiss: { detail = false }) }
-            .help("\(event.title) · \(Fmt.time.string(from: event.start))")
+        HStack(spacing: 4) {
+            Rectangle().fill(event.color).frame(width: 2)
+            Text(Fmt.time.string(from: event.start)).font(.system(size: 9.5, weight: .semibold)).monospacedDigit()
+            Text(event.title).font(.system(size: 10, weight: .semibold)).strikethrough(event.declined)
+            Spacer(minLength: 0)
+        }
+        .lineLimit(1)
+        .padding(.trailing, 4)
+        .background(event.color.opacity(scheme == .dark ? 0.5 : 0.28))
+        .background(Theme.canvas)
+        .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+        .opacity(past || event.declined ? 0.5 : 1)
+        .contentShape(Rectangle())
+        .onTapGesture { detail = true }
+        .popover(isPresented: $detail, arrowEdge: .trailing) { EventDetail(event: event, dismiss: { detail = false }) }
+        .help("\(event.title) · \(Fmt.time.string(from: event.start))")
     }
 }
 
+
+private struct DayHeader: View {
+    let day: Date
+    let wide: Bool
+
+    var body: some View {
+        let today = Calendar.current.isDateInToday(day)
+        VStack(alignment: .leading, spacing: 0) {
+            Text(day.formatted(.dateTime.weekday(wide ? .wide : .abbreviated)).uppercased())
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(today ? Color.red : .secondary)
+            Text("\(Calendar.current.component(.day, from: day))")
+                .font(.system(size: 19, weight: today ? .semibold : .regular))
+                .monospacedDigit()
+                .foregroundStyle(today ? Color.white : .primary)
+                .frame(minWidth: today ? 27 : nil, minHeight: 27)
+                .background { if today { Circle().fill(Color.accentColor) } }
+                .offset(x: today ? -4 : 0)
+        }
+        .padding(.leading, 8)
+        .lineLimit(1)
+    }
+}
+
+private struct AllDayBanner: View {
+    let event: Event
+    @State private var detail = false
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Text(event.title)
+            .font(.system(size: 10.5, weight: .semibold))
+            .lineLimit(1)
+            .padding(.horizontal, 6)
+            .frame(maxWidth: .infinity, minHeight: 17, alignment: .leading)
+            .background(event.color.opacity(scheme == .dark ? 0.55 : 0.3), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+            .opacity(event.declined ? 0.5 : 1)
+            .contentShape(Rectangle())
+            .onTapGesture { detail = true }
+            .popover(isPresented: $detail, arrowEdge: .bottom) { EventDetail(event: event, dismiss: { detail = false }) }
+            .help(event.title)
+    }
+}
+
+private struct NowLine: View {
+    let time: Date
+    let index: Int
+    let count: Int
+    let gutter: CGFloat
+
+    var body: some View {
+        HStack(spacing: 0) {
+            label.frame(width: gutter - 4, alignment: .trailing).padding(.trailing, 4)
+            GeometryReader { geo in
+                let w = geo.size.width / CGFloat(count)
+                ZStack(alignment: .leading) {
+                    Rectangle().fill(Color.red.opacity(0.3)).frame(height: 1)
+                    Rectangle().fill(Color.red).frame(width: w, height: 2).offset(x: w * CGFloat(index))
+                    Circle().fill(Color.red).frame(width: 9, height: 9).offset(x: w * CGFloat(index) - 4.5)
+                }
+                .frame(maxHeight: .infinity)
+            }
+            label.frame(width: gutter - 4, alignment: .leading).padding(.leading, 4)
+        }
+    }
+
+    private var label: some View {
+        Text(Fmt.time.string(from: time))
+            .font(.system(size: 9.5, weight: .bold))
+            .monospacedDigit()
+            .foregroundStyle(.red)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+    }
+}
 
 private struct WeekEvent: View {
     let event: Event
@@ -522,7 +596,7 @@ private struct WeekEvent: View {
     var lifted = false
     var refused = false
     var blocking = false
-    var wall = false
+    var locked = false
     var resizable = false
     var attached = false
     var resize: (Edit, Double) -> Void = { _, _ in }
@@ -532,53 +606,73 @@ private struct WeekEvent: View {
 
     var body: some View {
         let compact = height < 34
+        let tint = refused ? Color.red : event.color
+        let dark = scheme == .dark
         HStack(spacing: 0) {
-            RoundedRectangle(cornerRadius: 1.5).fill(refused ? Color.red : event.color).frame(width: 3)
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 3) {
-                    if wall { Image(systemName: "lock.fill").font(.system(size: 8)).foregroundStyle(.secondary) }
-                    if attached && !compact { Image(systemName: "link").font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary) }
+            Rectangle().fill(tint).frame(width: 3)
+            VStack(alignment: .leading, spacing: 1) {
+                if compact {
+                    HStack(spacing: 4) {
+                        Text(Fmt.time.string(from: event.start)).font(.system(size: 10, weight: .semibold)).monospacedDigit()
+                        Text(event.title).font(.system(size: 10.5, weight: .semibold)).strikethrough(event.declined)
+                        Spacer(minLength: 0)
+                        badges
+                    }
+                    .lineLimit(1)
+                } else {
+                    HStack(spacing: 3) {
+                        Text(lifted ? event.timeLabel() : Fmt.time.string(from: event.start))
+                            .font(.system(size: 10, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(dark ? Color.white.opacity(0.85) : tint)
+                        if event.meet != nil { Image(systemName: "video.fill").font(.system(size: 7.5)).foregroundStyle(.secondary) }
+                        Spacer(minLength: 0)
+                        badges
+                    }
+                    .lineLimit(1)
                     Text(event.title)
-                        .font(.caption.weight(.semibold))
-                        .lineLimit(compact || narrow ? 1 : (height > 60 ? 3 : 2))
+                        .font(.system(size: 11, weight: .semibold))
+                        .lineLimit(narrow ? 2 : max(1, Int((height - 20) / 14)))
                         .truncationMode(.tail)
                         .strikethrough(event.declined)
-                }
-                if !compact {
-                    Text(lifted ? event.timeLabel() : Fmt.time.string(from: event.start))
-                        .font(.caption2.weight(lifted ? .semibold : .regular))
-                        .monospacedDigit()
-                        .foregroundStyle(lifted ? .primary : .secondary)
-                        .lineLimit(1)
+                    if let loc = event.location, !loc.isEmpty, height > 62, !narrow {
+                        Text(loc).font(.system(size: 9.5)).foregroundStyle(.secondary).lineLimit(2)
+                    }
                 }
             }
             .padding(.leading, 5)
-            .padding(.trailing, 3)
+            .padding(.trailing, 4)
             .padding(.vertical, compact ? 0 : 3)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: compact ? .leading : .topLeading)
         }
-        .background((refused ? Color.red : event.color).opacity(event.declined ? 0.12 : (lifted ? (scheme == .dark ? 0.55 : 0.32) : (scheme == .dark ? 0.38 : 0.22))))
-        .background(Color(nsColor: .windowBackgroundColor))
-        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .foregroundStyle(.primary)
+        .background(tint.opacity(event.declined ? 0.1 : lifted ? (dark ? 0.62 : 0.34) : (dark ? 0.42 : 0.2)))
+        .background(Theme.canvas)
+        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
         .overlay {
-            let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
             if blocking {
                 shape.strokeBorder(Color.red, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
             } else if lifted {
-                shape.strokeBorder(refused ? Color.red : event.color, lineWidth: 1.5)
+                shape.strokeBorder(tint, lineWidth: 1.5)
             } else if attached {
-                shape.strokeBorder(event.color.opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+                shape.strokeBorder(tint.opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
             }
         }
         .overlay(alignment: .top) { if resizable { handle(.start) } }
         .overlay(alignment: .bottom) { if resizable { handle(.end) } }
-        .shadow(color: .black.opacity(lifted ? 0.22 : 0), radius: lifted ? 8 : 0, y: lifted ? 4 : 0)
+        .shadow(color: .black.opacity(lifted ? 0.3 : 0), radius: lifted ? 10 : 0, y: lifted ? 5 : 0)
         .scaleEffect(lifted ? 1.02 : 1)
-        .opacity((past || event.declined) && !lifted ? 0.55 : 1)
+        .opacity((past || event.declined) && !lifted ? 0.5 : 1)
         .contentShape(Rectangle())
         .onTapGesture { detail = true }
         .popover(isPresented: $detail, arrowEdge: .trailing) { EventDetail(event: event, dismiss: { detail = false }) }
         .help("\(event.title) · \(event.timeLabel())")
+    }
+
+    @ViewBuilder private var badges: some View {
+        if attached { Image(systemName: "link").font(.system(size: 7.5, weight: .bold)).foregroundStyle(.secondary) }
+        if locked { Image(systemName: "lock.fill").font(.system(size: 7.5)).foregroundStyle(.secondary) }
     }
 
     private func handle(_ edit: Edit) -> some View {

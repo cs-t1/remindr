@@ -143,7 +143,7 @@ final class Store {
             allDay: e.isAllDay,
             location: (e.location ?? "").isEmpty ? nil : e.location,
             notes: MeetLink.stripInvite(notes.map { GroupMarker.write(FlexMarker.write(EnergyMarker.write($0, nil), nil), nil) }),
-            color: Color(cg: e.calendar?.cgColor),
+            color: Self.ownColor(e) ?? Color(cg: e.calendar?.cgColor),
             calendarId: e.calendar?.calendarIdentifier ?? "",
             calendarTitle: e.calendar?.title ?? "",
             writable: e.calendar?.allowsContentModifications ?? false,
@@ -154,6 +154,21 @@ final class Store {
             rawNotes: notes,
             guests: e.attendees?.contains { !$0.isCurrentUser } ?? false
         )
+    }
+
+    private static func ownColor(_ e: EKEvent) -> Color? {
+        let key = NSSelectorFromString("color")
+        guard e.responds(to: key), let value = e.value(forKey: "color") else { return nil }
+        if let c = value as? NSColor { return Color(nsColor: c) }
+        if let s = value as? String { return hex(s) }
+        if CFGetTypeID(value as CFTypeRef) == CGColor.typeID { return Color(cgColor: value as! CGColor) }
+        return nil
+    }
+
+    private static func hex(_ s: String) -> Color? {
+        let h = s.trimmingCharacters(in: CharacterSet(charactersIn: "# ")).prefix(6)
+        guard h.count == 6, let v = UInt32(h, radix: 16) else { return nil }
+        return Color(red: Double(v >> 16 & 0xFF) / 255, green: Double(v >> 8 & 0xFF) / 255, blue: Double(v & 0xFF) / 255)
     }
 
     private static func task(_ r: EKReminder) -> TaskItem {

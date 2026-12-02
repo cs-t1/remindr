@@ -110,6 +110,11 @@ enum Fmt {
         f.setLocalizedDateFormatFromTemplate("EEEEdMMMM")
         return f
     }()
+    static let hour: DateFormatter = {
+        let f = DateFormatter()
+        f.setLocalizedDateFormatFromTemplate("j")
+        return f
+    }()
     static let month: DateFormatter = {
         let f = DateFormatter()
         f.setLocalizedDateFormatFromTemplate("MMMMyyyy")
