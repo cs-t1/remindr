@@ -535,7 +535,10 @@ private struct DayColumn: View {
                     let top = max(0, e.start.timeIntervalSince(dayStart)) / 3600 * hourHeight
                     let bottom = min(24 * 3600, e.end.timeIntervalSince(dayStart)) / 3600 * hourHeight
                     let lifted = preview?.own.contains(e.id) ?? false
-                    BehindBlock(event: e, lifted: lifted, refused: lifted && preview?.ok == false)
+                    let sized = e.end.timeIntervalSince(e.start) < 86400 && !e.allDay && (!dragging || lifted) && bottom - top >= 28
+                    BehindBlock(event: e, lifted: lifted, refused: lifted && preview?.ok == false, resizable: sized, resize: { edit, dy in
+                        set(WeekDrag(id: e.id, edit: edit, minutes: Double(Reflow.snap(dy / hourHeight * 60)), days: 0))
+                    }, end: end)
                         .frame(width: geo.size.width - 2, height: max(0, bottom - top - 1))
                         .gesture(
                             DragGesture(minimumDistance: 4, coordinateSpace: .global)
@@ -645,6 +648,9 @@ private struct BehindBlock: View {
     let event: Event
     var lifted = false
     var refused = false
+    var resizable = false
+    var resize: (Edit, Double) -> Void = { _, _ in }
+    var end: () -> Void = {}
     @State private var detail = false
 
     var body: some View {
@@ -663,10 +669,36 @@ private struct BehindBlock: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         .background(tint.opacity(lifted ? 0.2 : 0.09), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(tint.opacity(lifted ? 0.8 : 0.4), style: StrokeStyle(lineWidth: lifted ? 1.5 : 1, dash: [3, 3])))
+        .overlay(alignment: .top) { if resizable { ResizeHandle(edit: .start, resize: resize, end: end) } }
+        .overlay(alignment: .bottom) { if resizable { ResizeHandle(edit: .end, resize: resize, end: end) } }
         .contentShape(Rectangle())
         .onTapGesture { detail = true }
         .popover(isPresented: $detail, arrowEdge: .trailing) { EventDetail(event: event, dismiss: { detail = false }) }
         .help("\(event.title) · in the background, other blocks can sit on top")
+    }
+}
+
+private struct ResizeHandle: View {
+    let edit: Edit
+    let resize: (Edit, Double) -> Void
+    let end: () -> Void
+
+    var body: some View {
+        Color.clear
+            .frame(height: 6)
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+            .onHover { inside in
+                if inside { NSCursor.resizeUpDown.push() } else { NSCursor.pop() }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                    .onChanged { v in resize(edit, v.translation.height) }
+                    .onEnded { _ in
+                        NSCursor.pop()
+                        end()
+                    }
+            )
     }
 }
 
@@ -882,20 +914,7 @@ private struct WeekEvent: View {
     }
 
     private func handle(_ edit: Edit) -> some View {
-        Color.clear
-            .frame(height: 6)
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
-            .onHover { inside in
-                if inside { NSCursor.resizeUpDown.push() } else { NSCursor.pop() }
-            }
-            .gesture(
-                DragGesture(minimumDistance: 2, coordinateSpace: .global)
-                    .onChanged { v in resize(edit, v.translation.height) }
-                    .onEnded { _ in
-                        NSCursor.pop()
-                        end()
-                    }
-            )
+        ResizeHandle(edit: edit, resize: resize, end: end)
     }
+
 }
