@@ -19,8 +19,8 @@ android {
         applicationId = "io.github.cst1.remindr"
         minSdk = 29
         targetSdk = 36
-        versionCode = 24
-        versionName = "0.11.2"
+        versionCode = 25
+        versionName = "0.12.0"
     }
 
     buildTypes {
