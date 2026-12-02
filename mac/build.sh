@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
-version="${VERSION:-2.0.1}"
+version="${VERSION:-2.1.0}"
 out="${OUT:-$PWD/.build/dist}"
 swift build -c release --arch arm64
 app="$out/remindr.app"

@@ -95,6 +95,7 @@ struct EventDetail: View {
             if let e = event.energy { Text("\(e.emoji) \(e.label) energy") }
             if let notes = event.notes { Text(notes).font(.callout).foregroundStyle(.secondary).lineLimit(8).textSelection(.enabled) }
             if let meet = event.meet { JoinButton(url: meet, prominent: true) }
+            if !event.allDay { DragRules(event: store.events.first { $0.id == event.id } ?? event) }
             if let reply = event.reply {
                 GroupBox {
                     HStack {
@@ -118,6 +119,52 @@ struct EventDetail: View {
         .confirmationDialog("Delete \(event.title)?", isPresented: $confirm) {
             Button(event.recurring ? "Delete this one" : "Delete", role: .destructive) { store.delete(event); dismiss() }
             if event.recurring { Button("Delete this and future ones", role: .destructive) { store.delete(event, future: true); dismiss() } }
+        }
+    }
+}
+
+private struct DragRules: View {
+    @Environment(Store.self) private var store
+    let event: Event
+
+    var body: some View {
+        let rule = store.rule(event)
+        let choice = Binding<String>(
+            get: { FlexMarker.read(event.rawNotes)?.rawValue ?? "auto" },
+            set: { store.setFlex(event, Flex(rawValue: $0)) }
+        )
+        let legs = store.travel(of: event)
+        VStack(alignment: .leading, spacing: 6) {
+            Text("When you drag things around").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            if rule.flex != .attached {
+                Picker("", selection: choice) {
+                    Text("Auto").tag("auto")
+                    Text("Fixed").tag(Flex.fixed.rawValue)
+                    Text("Flex").tag(Flex.flexible.rawValue)
+                    Text("Free").tag(Flex.free.rawValue)
+                    Text("Behind").tag(Flex.background.rawValue)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .disabled(rule.locked || !event.writable)
+            }
+            Text(FlexRules.describe(rule)).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if event.writable && event.group?.secondary != true && !event.background {
+                if legs.isEmpty {
+                    Menu {
+                        ForEach([15, 30, 45, 60], id: \.self) { m in
+                            Button("\(m) min each way") { store.addTravel(event, minutes: m) }
+                        }
+                    } label: {
+                        Label("Add travel before and after", systemImage: "figure.walk")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                } else {
+                    Button { store.removeTravel(event) } label: { Label("Remove travel", systemImage: "xmark.circle") }
+                        .buttonStyle(.borderless)
+                }
+            }
         }
     }
 }

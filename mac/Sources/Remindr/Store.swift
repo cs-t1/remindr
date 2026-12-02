@@ -142,7 +142,7 @@ final class Store {
             end: e.endDate,
             allDay: e.isAllDay,
             location: (e.location ?? "").isEmpty ? nil : e.location,
-            notes: MeetLink.stripInvite(notes.map { EnergyMarker.write($0, nil) }),
+            notes: MeetLink.stripInvite(notes.map { GroupMarker.write(FlexMarker.write(EnergyMarker.write($0, nil), nil), nil) }),
             color: Color(cg: e.calendar?.cgColor),
             calendarId: e.calendar?.calendarIdentifier ?? "",
             calendarTitle: e.calendar?.title ?? "",
@@ -150,7 +150,9 @@ final class Store {
             recurring: e.hasRecurrenceRules,
             energy: EnergyMarker.read(notes),
             meet: MeetLink.find(e.location, notes, e.url?.absoluteString, e.title),
-            reply: reply
+            reply: reply,
+            rawNotes: notes,
+            guests: e.attendees?.contains { !$0.isCurrentUser } ?? false
         )
     }
 
@@ -282,6 +284,159 @@ final class Store {
         } catch {
             toast = "Couldn't delete it: \(error.localizedDescription)"
         }
+    }
+
+    // MARK: Rearranging
+
+    func rule(_ e: Event) -> FlexRule {
+        FlexRules.classify(
+            title: e.title, description: e.rawNotes, start: e.start, end: e.end, now: now,
+            recurring: e.recurring, withPeople: e.guests || e.reply != nil, call: e.meet != nil, readOnly: !e.writable
+        )
+    }
+
+    func reflow(_ moves: [(Event, Date, Date)]) {
+        guard let main = moves.first else { return }
+        let resized = main.2.timeIntervalSince(main.1) != main.0.end.timeIntervalSince(main.0.start)
+        let text = (resized ? "\(main.0.title) now \(Fmt.time.string(from: main.1))–\(Fmt.time.string(from: main.2))" : "\(main.0.title) moved to \(Fmt.time.string(from: main.1))")
+            + (moves.count > 1 ? " · \(moves.count - 1) more shifted" : "")
+        if sample {
+            let before = events
+            for (e, s, end) in moves { if let i = events.firstIndex(where: { $0.id == e.id }) { events[i] = e.moved(s, end) } }
+            toastUndo = { [weak self] in self?.events = before }
+            toast = text
+            return
+        }
+        var done: [(EKEvent, Date, Date)] = []
+        do {
+            for (e, s, end) in moves {
+                guard let ekEvent = ekEvents[e.id] else { continue }
+                let original = (ekEvent.startDate!, ekEvent.endDate!)
+                ekEvent.startDate = s
+                ekEvent.endDate = end
+                try ek.save(ekEvent, span: .thisEvent, commit: false)
+                done.append((ekEvent, original.0, original.1))
+            }
+            try ek.commit()
+        } catch {
+            ek.reset()
+            toast = "Couldn't move it: \(error.localizedDescription)"
+            reload()
+            return
+        }
+        toastUndo = { [weak self] in
+            guard let self else { return }
+            for (ekEvent, s, end) in done {
+                ekEvent.startDate = s
+                ekEvent.endDate = end
+                try? self.ek.save(ekEvent, span: .thisEvent, commit: false)
+            }
+            try? self.ek.commit()
+            self.reload()
+        }
+        toast = text
+        reload()
+    }
+
+    func setFlex(_ e: Event, _ flex: Flex?) {
+        if sample {
+            if let i = events.firstIndex(where: { $0.id == e.id }) {
+                var copy = events[i]
+                copy.rawNotes = FlexMarker.write(copy.rawNotes, flex)
+                events[i] = copy
+            }
+            return
+        }
+        guard let ekEvent = ekEvents[e.id] else { return }
+        let notes = FlexMarker.write(ekEvent.notes, flex)
+        ekEvent.notes = notes.isEmpty ? nil : notes
+        do {
+            try ek.save(ekEvent, span: e.recurring ? .futureEvents : .thisEvent)
+            reload()
+        } catch {
+            toast = "Couldn't save it: \(error.localizedDescription)"
+        }
+    }
+
+    func travel(of e: Event) -> [Event] {
+        guard let g = e.group else { return [] }
+        return events.filter { $0.id != e.id && $0.group == GroupTag(id: g.id, secondary: true) }
+    }
+
+    func addTravel(_ e: Event, minutes: Int) {
+        let id = e.group?.id ?? GroupMarker.newId()
+        let legs = [
+            ("Travel to \(e.title)", e.start.addingTimeInterval(TimeInterval(-minutes * 60)), e.start),
+            ("Travel back from \(e.title)", e.end, e.end.addingTimeInterval(TimeInterval(minutes * 60))),
+        ]
+        let legNotes = GroupMarker.write(EnergyMarker.write(nil, .low), GroupTag(id: id, secondary: true))
+        if sample {
+            guard let i = events.firstIndex(where: { $0.id == e.id }) else { return }
+            events[i].rawNotes = GroupMarker.write(events[i].rawNotes, GroupTag(id: id, secondary: false))
+            for (n, (title, s, end)) in legs.enumerated() {
+                events.append(Event(id: "\(e.id)-t\(n)", ekId: "\(e.id)-t\(n)", title: title, start: s, end: end, allDay: false, location: nil, notes: nil, color: e.color,
+                                    calendarId: e.calendarId, calendarTitle: e.calendarTitle, writable: true, recurring: false, energy: .low, meet: nil, reply: nil, rawNotes: legNotes))
+            }
+            toast = "Travel added around \(e.title)"
+            return
+        }
+        guard let main = ekEvents[e.id] else { return }
+        var made: [EKEvent] = []
+        do {
+            let notes = GroupMarker.write(main.notes, GroupTag(id: id, secondary: false))
+            main.notes = notes
+            try ek.save(main, span: .thisEvent, commit: false)
+            for (title, s, end) in legs {
+                let leg = EKEvent(eventStore: ek)
+                leg.title = title
+                leg.startDate = s
+                leg.endDate = end
+                leg.calendar = main.calendar
+                leg.notes = legNotes
+                try ek.save(leg, span: .thisEvent, commit: false)
+                made.append(leg)
+            }
+            try ek.commit()
+        } catch {
+            ek.reset()
+            toast = "Couldn't add travel: \(error.localizedDescription)"
+            reload()
+            return
+        }
+        toastUndo = { [weak self] in
+            guard let self else { return }
+            for leg in made { try? self.ek.remove(leg, span: .thisEvent, commit: false) }
+            main.notes = GroupMarker.write(main.notes, nil)
+            try? self.ek.save(main, span: .thisEvent, commit: false)
+            try? self.ek.commit()
+            self.reload()
+        }
+        toast = "Travel added around \(e.title)"
+        reload()
+    }
+
+    func removeTravel(_ e: Event) {
+        let legs = travel(of: e)
+        if sample {
+            events.removeAll { l in legs.contains { $0.id == l.id } }
+            if let i = events.firstIndex(where: { $0.id == e.id }) { events[i].rawNotes = GroupMarker.write(events[i].rawNotes, nil) }
+            toast = "Travel removed"
+            return
+        }
+        do {
+            for l in legs { if let x = ekEvents[l.id] { try ek.remove(x, span: .thisEvent, commit: false) } }
+            if let main = ekEvents[e.id] {
+                let notes = GroupMarker.write(main.notes, nil)
+                main.notes = notes.isEmpty ? nil : notes
+                try ek.save(main, span: .thisEvent, commit: false)
+            }
+            try ek.commit()
+            toast = "Travel removed"
+        } catch {
+            ek.reset()
+            toast = "Couldn't remove travel: \(error.localizedDescription)"
+        }
+        reload()
     }
 
     func openInCalendar(_ e: Event) {
@@ -570,9 +725,9 @@ final class Store {
         let today = cal.startOfDay(for: Date())
         func at(_ day: Int, _ h: Int, _ m: Int = 0) -> Date { cal.date(byAdding: .minute, value: day * 1440 + h * 60 + m, to: today)! }
         let hour = cal.component(.hour, from: Date())
-        func ev(_ id: Int, _ title: String, _ s: Date, _ e: Date, _ color: Color, _ cal: String, loc: String? = nil, meet: Bool = false, energy: Energy? = nil, reply: Event.Reply? = nil, allDay: Bool = false) -> Event {
+        func ev(_ id: Int, _ title: String, _ s: Date, _ e: Date, _ color: Color, _ cal: String, loc: String? = nil, meet: Bool = false, energy: Energy? = nil, reply: Event.Reply? = nil, allDay: Bool = false, notes: String? = nil) -> Event {
             Event(id: "s\(id)", ekId: "s\(id)", title: title, start: s, end: e, allDay: allDay, location: loc, notes: nil, color: color, calendarId: cal, calendarTitle: cal,
-                  writable: true, recurring: false, energy: energy, meet: meet ? URL(string: "https://meet.google.com/abc-defg-hij") : nil, reply: reply)
+                  writable: true, recurring: false, energy: energy, meet: meet ? URL(string: "https://meet.google.com/abc-defg-hij") : nil, reply: reply, rawNotes: notes)
         }
         events = [
             ev(1, "Deep work", at(0, hour - 1), at(0, hour, 40), .purple, "Personal", energy: .high),
@@ -603,6 +758,11 @@ final class Store {
             ev(35, "Travail · Focus", at(2, 14), at(2, 14, 30), .blue, "Work"),
             ev(36, "Xmas tracking sync", at(2, 14, 30), at(2, 15, 30), .red, "Work", meet: true),
             ev(37, "Long stay", at(2, 8), at(4, 20), .teal, "Personal"),
+            ev(40, "Out of office", at(1, 8), at(1, 18), .gray, "Work", notes: "[flex: background]"),
+            ev(41, "Travel to Bank", at(2, 10, 30), at(2, 11), .orange, "Personal", energy: .low, notes: "[group: gbank1 secondary]\n[energy: low]"),
+            ev(42, "Bank", at(2, 11), at(2, 12), .orange, "Personal", loc: "BNP, bd Saint-Michel", notes: "[group: gbank1]"),
+            ev(43, "Travel back from Bank", at(2, 12), at(2, 12, 30), .orange, "Personal", energy: .low, notes: "[group: gbank1 secondary]\n[energy: low]"),
+            ev(44, "Lunch", at(2, 12, 30), at(2, 13, 30), .green, "Personal"),
         ]
         tasks = [
             TaskItem(id: "t1", title: "Send the invoice", notes: nil, due: at(-1, 0), hasTime: false, listId: "l1", listTitle: "Work", color: .blue, priority: 1, recurring: false),

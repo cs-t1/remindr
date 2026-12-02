@@ -1,0 +1,62 @@
+import RemindrCore
+import Testing
+
+private func h(_ hour: Int, _ minute: Int = 0) -> Int { hour * 60 + minute }
+
+private let errand = [
+    Member(id: 1, span: Span(h(13, 30), h(14)), flex: .attached, group: "g1"),
+    Member(id: 2, span: Span(h(14), h(15)), flex: .free, group: "g1"),
+    Member(id: 3, span: Span(h(15), h(15, 30)), flex: .attached, group: "g1"),
+]
+
+@Test func movingTheErrandMovesItsTravel() {
+    let p = GroupReflow.plan(errand, held: 2, edit: .move, delta: 60)
+    #expect(p.ok)
+    #expect(p.placed[1] == Span(h(14, 30), h(15)))
+    #expect(p.placed[2] == Span(h(15), h(16)))
+    #expect(p.placed[3] == Span(h(16), h(16, 30)))
+}
+
+@Test func resizingTheErrandKeepsTravelOnItsEdges() {
+    let longer = GroupReflow.plan(errand, held: 2, edit: .end, delta: 30)
+    #expect(longer.placed[1] == Span(h(13, 30), h(14)))
+    #expect(longer.placed[2] == Span(h(14), h(15, 30)))
+    #expect(longer.placed[3] == Span(h(15, 30), h(16)))
+    let earlier = GroupReflow.plan(errand, held: 2, edit: .start, delta: -30)
+    #expect(earlier.placed[1] == Span(h(13), h(13, 30)))
+    #expect(earlier.placed[3] == Span(h(15), h(15, 30)))
+}
+
+@Test func draggingTravelMovesTheWholeGroupButCannotResizeIt() {
+    let moved = GroupReflow.plan(errand, held: 1, edit: .move, delta: -30)
+    #expect(moved.placed[2] == Span(h(13, 30), h(14, 30)))
+    #expect(moved.lead == 2)
+    let resized = GroupReflow.plan(errand, held: 3, edit: .end, delta: 30)
+    #expect(!resized.ok)
+    #expect(resized.refusal == .attached)
+}
+
+@Test func otherBlocksMakeRoomForTheWholeGroup() {
+    let p = GroupReflow.plan(errand + [Member(id: 4, span: Span(h(16), h(17)), flex: .free)], held: 2, edit: .move, delta: 60)
+    #expect(p.placed[4] == Span(h(16, 30), h(17, 30)))
+}
+
+@Test func aGroupIsPushedAsOneBlock() {
+    let p = GroupReflow.plan(errand + [Member(id: 4, span: Span(h(12), h(13)), flex: .free)], held: 4, edit: .move, delta: 75)
+    #expect(p.ok)
+    #expect(p.placed[1] == Span(h(14, 15), h(14, 45)))
+    #expect(p.placed[2] == Span(h(14, 45), h(15, 45)))
+    #expect(p.placed[3] == Span(h(15, 45), h(16, 15)))
+}
+
+@Test func fixedBlocksStillBlockTheWholeGroup() {
+    let p = GroupReflow.plan(errand + [Member(id: 4, span: Span(h(16), h(17)), flex: .fixed)], held: 2, edit: .move, delta: 60)
+    #expect(!p.ok)
+    #expect(p.blocker == 4)
+}
+
+@Test func groupMarkerRoundTrips() {
+    let notes = GroupMarker.write("[energy: low]\nbring ID", GroupTag(id: "gabc23", secondary: true))
+    #expect(GroupMarker.read(notes) == GroupTag(id: "gabc23", secondary: true))
+    #expect(GroupMarker.write(notes, nil) == "[energy: low]\nbring ID")
+}

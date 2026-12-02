@@ -7,8 +7,8 @@ struct Event: Identifiable, Hashable {
     let id: String
     let ekId: String
     let title: String
-    let start: Date
-    let end: Date
+    var start: Date
+    var end: Date
     let allDay: Bool
     let location: String?
     let notes: String?
@@ -20,6 +20,18 @@ struct Event: Identifiable, Hashable {
     let energy: Energy?
     let meet: URL?
     let reply: Reply?
+    var rawNotes: String? = nil
+    var guests = false
+
+    var background: Bool { FlexRules.isBackground(rawNotes) }
+    var group: GroupTag? { GroupMarker.read(rawNotes) }
+
+    func moved(_ start: Date, _ end: Date) -> Event {
+        var copy = self
+        copy.start = start
+        copy.end = end
+        return copy
+    }
 
     enum Reply: Hashable {
         case pending, accepted, tentative, declined

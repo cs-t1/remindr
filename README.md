@@ -51,7 +51,7 @@ Each message to Hermes starts with a `[remindr context]` block (events with ids 
 `mac/` is a native SwiftUI app (macOS 14 or later, Apple silicon), about 1 MB to download.
 
 - **Today** — what's on now or next with the time left and Join for Meet calls, heads-ups, today with the free time between events and "fits here" chips for your quick schedules, what's due, tomorrow and the rest of the week.
-- **Agenda** — a 30-day list with each day's load, or a week grid you pinch to zoom.
+- **Agenda** — a 30-day list with each day's load, or a week grid you pinch to zoom. Drag a block in the week grid to move it, onto another day too, or drag its top or bottom edge to change its length; whatever is in the way slides aside by the same rules as the phone (fixed, flexible, free, behind, and groups), a red note says what won't budge, and every change comes with Undo. An event's details pick how it behaves when dragged and add or remove travel before and after. Events of a day or more sit behind the grid instead of crowding it.
 - **Tasks** — your reminder lists: tick a task off, or schedule it from a menu (today, this evening, tomorrow, the weekend, next week, a date and time).
 - **Plan** — the same pills as the phone: quick schedules for today, tomorrow, this week or this month, organize, offload, load more, and free text. Results come back as cards you apply. Quick schedules are edited in Settings.
 - **Floating timer** (⌘T) — a small always-on-top panel with the current block's countdown, what's next, Join, and 15/25/50-minute focus timers.

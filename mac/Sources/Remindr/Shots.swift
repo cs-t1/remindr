@@ -1,4 +1,5 @@
 import AppKit
+import RemindrCore
 import SwiftUI
 
 @MainActor
@@ -10,6 +11,11 @@ enum Shots {
             ("today", AnyView(TodayView()), CGSize(width: 820, height: 900)),
             ("agenda", AnyView(AgendaView()), CGSize(width: 900, height: 800)),
             ("week", AnyView(AgendaView(week: true)), CGSize(width: 940, height: 760)),
+            ("week-drag", AnyView(AgendaView(week: true, drag: WeekDrag(id: "s42", edit: .move, minutes: 62, days: 0))), CGSize(width: 940, height: 760)),
+            ("week-refused", AnyView(AgendaView(week: true, drag: WeekDrag(id: "s42", edit: .move, minutes: 185, days: 0))), CGSize(width: 940, height: 760)),
+            ("week-resize", AnyView(AgendaView(week: true, drag: WeekDrag(id: "s42", edit: .end, minutes: 30, days: 0))), CGSize(width: 940, height: 760)),
+            ("week-nextday", AnyView(AgendaView(week: true, drag: WeekDrag(id: "s42", edit: .move, minutes: 420, days: -1))), CGSize(width: 940, height: 760)),
+            ("detail", AnyView(store.events.first { $0.id == "s42" }.map { EventDetail(event: $0, dismiss: {}) }), CGSize(width: 340, height: 330)),
             ("tasks", AnyView(TasksView()), CGSize(width: 820, height: 640)),
             ("plan", AnyView(PlanView()), CGSize(width: 820, height: 600)),
             ("timer", AnyView(TimerFace(now: Date(), close: {}).frame(width: 300, height: 132)), CGSize(width: 300, height: 132)),
