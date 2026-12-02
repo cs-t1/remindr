@@ -29,6 +29,7 @@ enum Shots {
             ("week-refused", shell(.agenda, drag: WeekDrag(id: "s42", edit: .move, minutes: 185, days: 0)), wide),
             ("week-resize", shell(.agenda, drag: WeekDrag(id: "s42", edit: .end, minutes: 30, days: 0)), wide),
             ("week-nextday", shell(.agenda, drag: WeekDrag(id: "s42", edit: .move, minutes: 420, days: -1)), wide),
+            ("week-sleep", shell(.agenda, drag: WeekDrag(id: "s45", edit: .move, minutes: -60, days: 0)), wide),
             ("detail", AnyView(store.events.first { $0.id == "s42" }.map { EventDetail(event: $0, dismiss: {}) }), CGSize(width: 340, height: 330)),
             ("timer", AnyView(TimerFace(now: Date(), close: {}).frame(width: 300, height: 132)), CGSize(width: 300, height: 132)),
         ]

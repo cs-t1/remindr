@@ -188,7 +188,7 @@ public struct FlexRule: Equatable, Sendable {
     public let limits: Limits
     public let why: String
     public let locked: Bool
-    init(_ flex: Flex, _ limits: Limits = Limits(), _ why: String, locked: Bool = false) {
+    public init(_ flex: Flex, _ limits: Limits = Limits(), _ why: String, locked: Bool = false) {
         self.flex = flex; self.limits = limits; self.why = why; self.locked = locked
     }
 }
@@ -202,7 +202,7 @@ public enum FlexRules {
         TitleRule(pattern: rx("lunch|d[ée]jeuner|\\bd[ée]j\\b"), what: "a meal", window: Span(t(11, 30), t(14, 30)), minLength: 30),
         TitleRule(pattern: rx("dinner|d[îi]ner|souper"), what: "a meal", window: Span(t(18, 30), t(21, 30)), minLength: 30),
         TitleRule(pattern: rx("\\bnap\\b|sieste"), what: "a nap", window: Span(t(12), t(17)), minLength: 15),
-        TitleRule(pattern: rx("sleep|bedtime|\\bbed\\b|coucher|dodo|wind[- ]?down"), what: "sleep", window: Span(t(20, 30), Reflow.day), minLength: 15),
+        TitleRule(pattern: rx("sleep|bedtime|\\bbed\\b|coucher|dodo|wind[- ]?down"), what: "sleep", window: Span(t(20, 30), Reflow.day + t(12)), minLength: 15),
     ]
 
     private static func clock(_ m: Int) -> String { String(format: "%02d:%02d", m / 60 % 24, m % 60) }
@@ -225,13 +225,15 @@ public enum FlexRules {
 
     public static func classify(
         title: String, description: String?, start: Date, end: Date, now: Date,
-        recurring: Bool, withPeople: Bool, call: Bool, readOnly: Bool, calendar: Calendar = .current
+        recurring: Bool, withPeople: Bool, call: Bool, readOnly: Bool, overnight: Bool = false, calendar: Calendar = .current
     ) -> FlexRule {
         if isBackground(description) { return FlexRule(.background, Limits(), "it's tagged background, so other blocks can sit on top of it") }
         if readOnly { return FlexRule(.fixed, Limits(), "it's in a read-only calendar", locked: true) }
         if withPeople { return FlexRule(.fixed, Limits(), "it involves other people", locked: true) }
         let dayStart = calendar.startOfDay(for: start)
-        if end > calendar.date(byAdding: .day, value: 1, to: dayStart)! { return FlexRule(.fixed, Limits(), "it spans more than one day", locked: true) }
+        if end > calendar.date(byAdding: .day, value: 1, to: dayStart)! && (!overnight || end.timeIntervalSince(start) >= 86400) {
+            return FlexRule(.fixed, Limits(), "it spans more than one day", locked: true)
+        }
         if GroupMarker.read(description)?.secondary == true { return FlexRule(.attached, Limits(), "it's part of a group and moves with its main block") }
         let length = Int(end.timeIntervalSince(start) / 60)
         let range = NSRange(title.startIndex..., in: title)

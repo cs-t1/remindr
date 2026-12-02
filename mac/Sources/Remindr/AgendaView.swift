@@ -327,14 +327,25 @@ private struct WeekGrid: View {
             p.carried = own.map { $0.moved(cal.date(byAdding: .day, value: drag.days, to: $0.start)!, cal.date(byAdding: .day, value: drag.days, to: $0.end)!) }
             pool = zip(p.carried, own).map { ($0, $1) } + timed(events, on: to).filter(movable).filter { !p.own.contains($0.id) }.map { ($0, $0) }
         }
-        let rules = pool.map { store.rule($0.1) }
         func minutes(_ d: Date) -> Int { Int((d.timeIntervalSince(to) / 60).rounded()) }
-        let members = pool.enumerated().map { i, pair in
+        let horizon = min(Reflow.day + 12 * 60, max(Reflow.day, pool.map { minutes($0.0.end) }.max() ?? Reflow.day))
+        var rules = pool.map { pair in pair.1.start < to ? FlexRule(.fixed, Limits(), "it started the day before", locked: true) : store.rule(pair.1) }
+        if horizon > Reflow.day {
+            let next = cal.date(byAdding: .day, value: 1, to: to)!
+            let ids = Set(pool.map(\.0.id))
+            for e in timed(events, on: next) where movable(e) && !ids.contains(e.id) && e.start >= next && minutes(e.start) < horizon {
+                pool.append((e, e))
+                rules.append(FlexRule(.fixed, Limits(), "it's the next morning", locked: true))
+            }
+        }
+        var members = pool.enumerated().map { i, pair in
             Member(id: i, span: Span(minutes(pair.0.start), minutes(pair.0.end)), flex: rules[i].flex, limits: rules[i].limits, group: pair.0.group?.id)
         }
         guard let heldIndex = pool.firstIndex(where: { $0.0.id == held.id }) else { return nil }
+        let overlap = NSEvent.modifierFlags.contains(.option)
+        if overlap { members = GroupReflow.groupOf(members, heldIndex) }
         let delta = Reflow.snap(drag.minutes)
-        let reach = GroupReflow.reach(members, held: heldIndex, edit: drag.edit, delta: delta)
+        let reach = GroupReflow.reach(members, held: heldIndex, edit: drag.edit, delta: delta, dayEnd: horizon)
         let r = reach.plan
         let lead = pool[r.lead].0
         if rules[r.lead].flex == .fixed {
@@ -351,7 +362,7 @@ private struct WeekGrid: View {
             p.note = refusal(r, pool.map(\.0), members, rules)
             return p
         }
-        p.note = reach.passed.map { "Jumps past \(pool[$0].0.title)" } ?? limitNote(r.limit, rules[r.lead], lead)
+        p.note = overlap ? "Overlapping, nothing moves aside (⌥)" : reach.passed.map { "Jumps past \(pool[$0].0.title)" } ?? limitNote(r.limit, rules[r.lead], lead)
         for (i, pair) in pool.enumerated() {
             guard let s = p.spans[pair.0.id], s.start != pair.1.start || s.end != pair.1.end else { continue }
             p.moves.append((pair.1, s.start, s.end))

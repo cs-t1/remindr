@@ -320,7 +320,7 @@ final class Store {
         if let r = ruleCache[key] { return r }
         let r = FlexRules.classify(
             title: e.title, description: e.rawNotes, start: e.start, end: e.end, now: now,
-            recurring: e.recurring, withPeople: e.guests || e.reply != nil, call: e.meet != nil, readOnly: !e.writable
+            recurring: e.recurring, withPeople: e.guests || e.reply != nil, call: e.meet != nil, readOnly: !e.writable, overnight: true
         )
         if ruleCache.count > 4000 { ruleCache.removeAll() }
         ruleCache[key] = r
@@ -795,6 +795,7 @@ final class Store {
             ev(42, "Bank", at(2, 11), at(2, 12), .orange, "Personal", loc: "BNP, bd Saint-Michel", notes: "[group: gbank1]"),
             ev(43, "Travel back from Bank", at(2, 12), at(2, 12, 30), .orange, "Personal", energy: .low, notes: "[group: gbank1 secondary]\n[energy: low]"),
             ev(44, "Lunch", at(2, 12, 30), at(2, 13, 30), .green, "Personal"),
+            ev(45, "Sleep / wind down", at(1, 22, 30), at(2, 7), .mint, "Personal"),
         ]
         tasks = [
             TaskItem(id: "t1", title: "Send the invoice", notes: nil, due: at(-1, 0), hasTime: false, listId: "l1", listTitle: "Work", color: .blue, priority: 1, recurring: false),

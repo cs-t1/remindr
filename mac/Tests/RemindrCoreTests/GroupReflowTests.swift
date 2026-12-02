@@ -1,3 +1,4 @@
+import Foundation
 import RemindrCore
 import Testing
 
@@ -80,4 +81,22 @@ private let errand = [
     let r = GroupReflow.reach(errand, held: 2, edit: .move, delta: 60)
     #expect(r.delta == 60)
     #expect(r.passed == nil)
+}
+
+@Test func sleepThatEndsTomorrowCanMoveOnTheMac() {
+    let cal = Calendar(identifier: .gregorian)
+    let day = cal.date(from: DateComponents(year: 2026, month: 12, day: 3))!
+    let start = cal.date(byAdding: .hour, value: 22, to: day)!
+    let end = cal.date(byAdding: .hour, value: 31, to: day)!
+    let now = cal.date(byAdding: .hour, value: 12, to: day)!
+    let fixed = FlexRules.classify(title: "Sleep / wind down", description: nil, start: start, end: end, now: now, recurring: false, withPeople: false, call: false, readOnly: false, calendar: cal)
+    #expect(fixed.flex == .fixed)
+    let rule = FlexRules.classify(title: "Sleep / wind down", description: nil, start: start, end: end, now: now, recurring: false, withPeople: false, call: false, readOnly: false, overnight: true, calendar: cal)
+    #expect(rule.flex == .flexible)
+    let sleep = Member(id: 1, span: Span(h(22), h(31)), flex: rule.flex, limits: rule.limits)
+    let breakfast = Member(id: 2, span: Span(h(31, 30), h(32)), flex: .fixed)
+    let later = GroupReflow.reach([sleep, breakfast], held: 1, edit: .move, delta: 30, dayEnd: h(32))
+    #expect(later.plan.ok)
+    #expect(later.plan.placed[1] == Span(h(22, 30), h(31, 30)))
+    #expect(!GroupReflow.plan([sleep, breakfast], held: 1, edit: .move, delta: 60, dayEnd: h(32)).ok)
 }
