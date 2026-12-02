@@ -15,6 +15,11 @@ import io.github.cst1.remindr.domain.Span
 import io.github.cst1.remindr.domain.Slot
 import io.github.cst1.remindr.domain.Reflow
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
+import androidx.compose.ui.draganddrop.mimeTypes
+import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.key
@@ -588,8 +593,30 @@ private fun DayColumn(
             },
         )
     }
+    var origin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    var dropping by remember { mutableStateOf(false) }
+    val hourPxNow by rememberUpdatedState(hourPx)
+    val onTask by rememberUpdatedState(edit?.onTask)
+    val target = remember(day) {
+        object : androidx.compose.ui.draganddrop.DragAndDropTarget {
+            override fun onEntered(event: androidx.compose.ui.draganddrop.DragAndDropEvent) { dropping = true }
+            override fun onExited(event: androidx.compose.ui.draganddrop.DragAndDropEvent) { dropping = false }
+            override fun onEnded(event: androidx.compose.ui.draganddrop.DragAndDropEvent) { dropping = false }
+            override fun onDrop(event: androidx.compose.ui.draganddrop.DragAndDropEvent): Boolean {
+                dropping = false
+                val raw = event.toAndroidDragEvent()
+                val key = raw.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString() ?: return false
+                val minutes = Reflow.snap((raw.y - origin.y) / hourPxNow * 60.0 - 15).coerceIn(0, 24 * 60 - 15)
+                onTask?.invoke(key, day.date.atStartOfDay().plusMinutes(minutes.toLong())) ?: return false
+                return true
+            }
+        }
+    }
     BoxWithConstraints(
         modifier.height(hourHeight * (LAST_HOUR - FIRST_HOUR)).padding(horizontal = 1.dp)
+            .onGloballyPositioned { origin = it.positionInRoot() }
+            .then(if (edit?.onTask != null) Modifier.dragAndDropTarget(shouldStartDragAndDrop = { e -> e.mimeTypes().contains(android.content.ClipDescription.MIMETYPE_TEXT_PLAIN) }, target = target) else Modifier)
+            .background(if (dropping) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f) else Color.Transparent)
             .pointerInput(day) { detectTapGestures { selected = null } },
     ) {
         (1 until LAST_HOUR - FIRST_HOUR).forEach { h ->
@@ -842,7 +869,7 @@ private fun DayColumn(
     }
 }
 
-class GridEdit(val onReflow: (List<Moved>) -> Unit, val onRefuse: (String) -> Unit)
+class GridEdit(val onReflow: (List<Moved>) -> Unit, val onRefuse: (String) -> Unit, val onTask: ((String, LocalDateTime) -> Unit)? = null)
 
 data class Moved(val event: AgendaItem.Event, val start: LocalDateTime, val end: LocalDateTime)
 

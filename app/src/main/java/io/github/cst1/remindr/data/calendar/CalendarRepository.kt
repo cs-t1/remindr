@@ -365,11 +365,15 @@ class CalendarRepository(private val context: Context) {
 
     suspend fun move(eventId: Long, start: LocalDateTime, end: LocalDateTime) = withContext(Dispatchers.IO) {
         val zone = ZoneId.systemDefault()
+        val uri = ContentUris.withAppendedId(Events.CONTENT_URI, eventId)
+        val description = resolver.query(uri, arrayOf(Events.DESCRIPTION), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+        val tag = io.github.cst1.remindr.domain.TaskMarker.read(description)
         resolver.update(
-            ContentUris.withAppendedId(Events.CONTENT_URI, eventId),
+            uri,
             ContentValues().apply {
                 put(Events.DTSTART, start.atZone(zone).toInstant().toEpochMilli())
                 put(Events.DTEND, end.atZone(zone).toInstant().toEpochMilli())
+                if (tag?.auto == true) put(Events.DESCRIPTION, io.github.cst1.remindr.domain.TaskMarker.write(description, tag.copy(auto = false)))
             },
             null, null,
         )

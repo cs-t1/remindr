@@ -40,6 +40,8 @@ data class TaskItem(
     val listName: String,
     val color: Int,
     val recurring: Boolean,
+    val uid: String? = null,
+    val length: Int? = null,
 ) {
     val key: String get() = "t$id@${instanceId ?: 0}"
 }
@@ -86,10 +88,20 @@ class TasksRepository(private val context: Context) {
         if (!granted(p)) return@withContext emptyList()
         val lists = lists(p).associateBy { it.id }
         val instances = if (p == TaskProvider.OPEN_TASKS) runCatching { query(p, "instances", "distance_from_current = 0 AND is_closed = 0", lists) }.getOrNull() else null
-        instances ?: query(p, "tasks", "is_closed = 0 AND _deleted = 0", lists)
+        val found = instances ?: query(p, "tasks", "is_closed = 0 AND _deleted = 0", lists)
+        if (found.none { it.uid == null }) return@withContext found
+        val uids = runCatching {
+            resolver.query(uri(p, "tasks"), arrayOf("_id", "_uid"), "is_closed = 0", null, null)?.use { c ->
+                buildMap { while (c.moveToNext()) c.getString(1)?.let { put(c.getLong(0), it) } }
+            }
+        }.getOrNull().orEmpty()
+        found.map { if (it.uid == null) it.copy(uid = uids[it.id] ?: "local-${p.name.lowercase()}-${it.id}") else it }
     }
 
-    private fun query(p: TaskProvider, path: String, where: String, lists: Map<Long, TaskList>): List<TaskItem> {
+    private fun query(p: TaskProvider, path: String, where: String, lists: Map<Long, TaskList>): List<TaskItem> =
+        runCatching { query(p, path, where, lists, withUid = true) }.getOrElse { query(p, path, where, lists, withUid = false) }
+
+    private fun query(p: TaskProvider, path: String, where: String, lists: Map<Long, TaskList>, withUid: Boolean): List<TaskItem> {
         val instances = path == "instances"
         val projection = buildList {
             add(if (instances) "task_id" else "_id")
@@ -98,6 +110,7 @@ class TasksRepository(private val context: Context) {
                 add("_id")
                 add("instance_due")
             }
+            if (withUid) add("_uid")
         }.toTypedArray()
         return resolver.query(uri(p, path), projection, where, null, null)?.use { c ->
             buildList {
@@ -111,13 +124,15 @@ class TasksRepository(private val context: Context) {
                             instanceId = if (instances) c.longOrNull("_id") else null,
                             listId = list.id,
                             title = c.getString(2)?.ifBlank { null } ?: "(No title)",
-                            notes = c.getString(3)?.ifBlank { null },
+                            notes = io.github.cst1.remindr.domain.LengthMarker.write(c.getString(3), null).ifBlank { null },
                             due = dueMs?.let { toLocal(it, allDay, c.stringOrNull("tz")) },
                             allDay = allDay,
                             priority = c.int("priority", 0),
                             listName = list.name,
                             color = list.color,
                             recurring = !c.stringOrNull("rrule").isNullOrBlank(),
+                            uid = c.stringOrNull("_uid"),
+                            length = io.github.cst1.remindr.domain.LengthMarker.read(c.getString(3)),
                         ),
                     )
                 }
@@ -168,7 +183,14 @@ class TasksRepository(private val context: Context) {
         runCatching { resolver.update(target(p, t), values, null, null) > 0 }.getOrDefault(false)
     }
 
-    suspend fun add(p: TaskProvider, listId: Long, title: String, due: LocalDate?): Boolean = withContext(Dispatchers.IO) {
+    suspend fun setLength(p: TaskProvider, t: TaskItem, minutes: Int?): Boolean = withContext(Dispatchers.IO) {
+        val uri = ContentUris.withAppendedId(uri(p, "tasks"), t.id)
+        val current = runCatching { resolver.query(uri, arrayOf("description"), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } }.getOrNull()
+        val values = ContentValues().apply { put("description", io.github.cst1.remindr.domain.LengthMarker.write(current, minutes).ifBlank { null }) }
+        runCatching { resolver.update(uri, values, null, null) > 0 }.getOrDefault(false)
+    }
+
+        suspend fun add(p: TaskProvider, listId: Long, title: String, due: LocalDate?): Boolean = withContext(Dispatchers.IO) {
         val values = ContentValues().apply {
             put("list_id", listId)
             put("title", title)

@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.draganddrop.dragAndDropSource
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -115,6 +117,32 @@ class AgendaViewModel(private val c: AppContainer) : ViewModel() {
     }
 
     val reloading = MutableStateFlow(false)
+
+    val tasks: StateFlow<List<io.github.cst1.remindr.data.tasks.TaskItem>> = merge(pokes, c.calendar.changes())
+        .conflate()
+        .map {
+            val p = c.tasks.provider()?.takeIf { c.tasks.granted(it) }
+            val planned = runCatching { c.planning.planned().keys }.getOrDefault(emptySet())
+            p?.let { c.tasks.open(it) }.orEmpty().filter { it.uid != null && it.uid !in planned }.distinctBy { it.uid }
+                .sortedWith(compareBy({ it.due ?: java.time.LocalDateTime.MAX }, { it.title.lowercase() }))
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    init {
+        viewModelScope.launch { runCatching { c.planning.autoIfNeeded() } }
+    }
+
+    fun timebox(key: String, start: java.time.LocalDateTime) {
+        val t = tasks.value.firstOrNull { it.key == key } ?: return
+        viewModelScope.launch {
+            val o = c.planning.timebox(t, start) ?: return@launch
+            c.nextUp.refresh()
+            c.refreshWidgets()
+            refresh()
+            val undo = o.undo
+            if (undo == null) messages.tryEmit(o.text) else undoable.tryEmit(o.text to { undo(); refresh() })
+        }
+    }
 
     fun reload() {
         if (reloading.value) return
@@ -226,7 +254,8 @@ fun AgendaList(vm: AgendaViewModel, modifier: Modifier = Modifier, onOpen: (Agen
     var selected by remember { mutableStateOf(LocalDate.now()) }
     var mode by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(if (header) MODE_DAY else MODE_LIST) }
     val strip = rememberLazyListState()
-    val edit = remember(vm) { GridEdit(onReflow = vm::reflow, onRefuse = { vm.messages.tryEmit(it) }) }
+    val edit = remember(vm) { GridEdit(onReflow = vm::reflow, onRefuse = { vm.messages.tryEmit(it) }, onTask = vm::timebox) }
+    val openTasks by vm.tasks.collectAsStateWithLifecycle()
     val dayPager = androidx.compose.foundation.pager.rememberPagerState { days.size.coerceAtLeast(1) }
     val stripFirst by remember { androidx.compose.runtime.derivedStateOf { strip.firstVisibleItemIndex } }
     LaunchedEffect(stripFirst, mode) {
@@ -374,6 +403,31 @@ fun AgendaList(vm: AgendaViewModel, modifier: Modifier = Modifier, onOpen: (Agen
         LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             itemsIndexed(days.take(21), key = { _, d -> d.date.toString() }) { _, d ->
                 DayPill(d, selected = if (mode == MODE_THREE) d.date >= selected && d.date < selected.plusDays(3) else d.date == selected) { jumpTo(d.date) }
+            }
+        }
+        if (full && mode != MODE_LIST && openTasks.isNotEmpty()) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(top = 6.dp),
+            ) {
+                item(key = "hint") {
+                    Text("Hold a task, drag it onto the day", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 1.dp, end = 2.dp).width(100.dp), maxLines = 3)
+                }
+                itemsIndexed(openTasks, key = { _, t -> t.key }) { _, t ->
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.dragAndDropSource { _ ->
+                            androidx.compose.ui.draganddrop.DragAndDropTransferData(android.content.ClipData.newPlainText("task", t.key))
+                        },
+                    ) {
+                        Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("○ ${t.title}", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp))
+                            Text("  ${io.github.cst1.remindr.ui.today.hm((t.length ?: 30).toLong())}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
             }
         }
         if (mode == MODE_THREE) {

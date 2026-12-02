@@ -104,6 +104,7 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -123,6 +124,7 @@ data class TasksState(
     val granted: Boolean = false,
     val lists: List<TaskList> = emptyList(),
     val tasks: List<TaskItem> = emptyList(),
+    val planned: Map<String, LocalDateTime> = emptyMap(),
 )
 
 data class TaskMessage(val text: String, val undo: (() -> Unit)? = null)
@@ -135,13 +137,32 @@ class TasksViewModel(private val c: AppContainer) : ViewModel() {
         if (p == null || !c.tasks.granted(p)) {
             flowOf(TasksState(loading = false, provider = p))
         } else {
-            c.tasks.changes(p).conflate().map { TasksState(false, p, true, c.tasks.lists(p), c.tasks.open(p)) }
+            merge(c.tasks.changes(p), c.calendar.changes()).conflate().map {
+                val planned = runCatching { c.planning.planned().mapValues { (_, e) -> e.begin.atZone(ZoneId.systemDefault()).toLocalDateTime() } }.getOrDefault(emptyMap())
+                TasksState(false, p, true, c.tasks.lists(p), c.tasks.open(p), planned)
+            }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TasksState())
     val messages = MutableSharedFlow<TaskMessage>(extraBufferCapacity = 4)
 
     fun refresh() {
         pokes.tryEmit(Unit)
+    }
+
+    init {
+        viewModelScope.launch { runCatching { c.planning.autoIfNeeded() } }
+    }
+
+    fun plan() {
+        viewModelScope.launch {
+            val o = c.planning.plan() ?: return@launch
+            refresh()
+            messages.tryEmit(TaskMessage(o.text, o.undo?.let { u -> { viewModelScope.launch { u(); refresh() } } }))
+        }
+    }
+
+    fun setLength(t: TaskItem, minutes: Int?) = withProvider { p ->
+        if (!c.tasks.setLength(p, t, minutes)) messages.tryEmit(TaskMessage("Couldn't update the task"))
     }
 
     private fun withProvider(block: suspend (TaskProvider) -> Unit) {
@@ -151,6 +172,7 @@ class TasksViewModel(private val c: AppContainer) : ViewModel() {
 
     fun complete(t: TaskItem) = withProvider { p ->
         if (c.tasks.complete(p, t, true)) {
+            runCatching { c.planning.clear(t) }
             messages.tryEmit(TaskMessage("Done: ${t.title}") { withProvider { c.tasks.complete(it, t, false) } })
         } else {
             messages.tryEmit(TaskMessage("Couldn't update the task"))
@@ -240,6 +262,8 @@ fun TasksScreen() {
                 },
             ) {
                 if (s.granted && s.lists.isNotEmpty()) {
+                    androidx.compose.material3.FilledTonalButton(onClick = vm::plan) { Text("Plan") }
+                    Spacer(Modifier.width(6.dp))
                     FilledTonalIconButton(onClick = { adding = true }) { Icon(Icons.Rounded.Add, contentDescription = "New task") }
                 }
             }
@@ -315,14 +339,14 @@ private fun TaskList(
             item(key = "g${group.name}") { SectionLabel("${group.label} · ${tasks.size}") }
             val sorted = tasks.sortedWith(compareBy<TaskItem>({ it.due }, { if (it.priority == 0) 10 else it.priority }, { it.title.lowercase() }))
             items(sorted, key = { it.key }, contentType = { "task" }) { t ->
-                TaskRow(t, overdue = group == Group.OVERDUE, showList = filter == null && s.lists.size > 1, onOpen = { onOpen(t) }, onDone = { onDone(t) })
+                TaskRow(t, overdue = group == Group.OVERDUE, showList = filter == null && s.lists.size > 1, planned = t.uid?.let { s.planned[it] }, onOpen = { onOpen(t) }, onDone = { onDone(t) })
             }
         }
     }
 }
 
 @Composable
-private fun TaskRow(t: TaskItem, overdue: Boolean, showList: Boolean, onOpen: () -> Unit, onDone: () -> Unit) {
+private fun TaskRow(t: TaskItem, overdue: Boolean, showList: Boolean, planned: LocalDateTime?, onOpen: () -> Unit, onDone: () -> Unit) {
     var done by remember(t.key) { mutableStateOf(false) }
     Surface(
         onClick = onOpen,
@@ -352,6 +376,13 @@ private fun TaskRow(t: TaskItem, overdue: Boolean, showList: Boolean, onOpen: ()
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                planned?.let {
+                    Text("Planned ${dueLabel(it, false)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1)
+                }
+            }
+            t.length?.let {
+                Spacer(Modifier.width(8.dp))
+                Text(io.github.cst1.remindr.ui.today.hm(it.toLong()), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.width(8.dp))
             Box(Modifier.size(10.dp).background(Color(t.color or 0xFF000000.toInt()), CircleShape))
@@ -382,6 +413,13 @@ private fun ScheduleSheet(t: TaskItem, vm: TasksViewModel, onDismiss: () -> Unit
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 t.notes?.let { Text(it, style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp)) }
+                Text("How long it takes", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(15, 30, 45, 60, 90, 120).forEach { m ->
+                        FilterChip(selected = t.length == m, onClick = { vm.setLength(t, if (t.length == m) null else m); onDismiss() }, label = { Text(io.github.cst1.remindr.ui.today.hm(m.toLong())) })
+                    }
+                }
+                Text("Tasks with a length get a slot before their due date when you tap Plan.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.size(8.dp))
             }
             Option(Icons.Rounded.Check, "Mark done") {

@@ -376,6 +376,30 @@ private fun EventDetail(item: AgendaItem.Event, onDone: () -> Unit) {
             }
         }
     }
+    if (!e.allDay) {
+        Text("Duplicate", style = MaterialTheme.typography.labelLarge)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("Same time" to 0L, "Tomorrow" to 1L, "Next week" to 7L).forEach { (label, days) ->
+                androidx.compose.material3.AssistChip(onClick = {
+                    scope.launch {
+                        val notes = io.github.cst1.remindr.domain.GroupMarker.write(
+                            io.github.cst1.remindr.domain.TaskMarker.read(e.description)?.let { io.github.cst1.remindr.domain.TaskMarker.write(e.description, it.copy(auto = false)) } ?: e.description,
+                            null,
+                        ).ifBlank { null }
+                        val calendar = if (e.writable) e.calendarId else c.calendar.resolve(null, emptyList(), c.settings.current().defaultCalendarId)
+                        if (calendar != null) {
+                            c.calendar.insert(
+                                io.github.cst1.remindr.data.calendar.NewEvent(calendar, e.title, item.start.plusDays(days), item.end.plusDays(days), false, location = e.location, description = notes, energy = e.energy),
+                            )
+                            c.nextUp.refresh()
+                            c.refreshWidgets()
+                        }
+                        onDone()
+                    }
+                }, label = { Text(label) })
+            }
+        }
+    }
     if (!e.allDay && item.end.isAfter(LocalDateTime.now())) {
         val openFocus = io.github.cst1.remindr.ui.focus.LocalOpenFocus.current
         FilledTonalButton(onClick = {
