@@ -58,6 +58,17 @@ class FlexRulesTest {
     }
 
     @Test
+    fun groupTagsMarkThePrimaryAndItsSecondaries() {
+        assertEquals(Flex.ATTACHED, rule("Travel to the bank", 13, 30, 30, description = "[group: g7k2 secondary]").flex)
+        assertEquals(Flex.FREE, rule("Bank", 14, 0, 60, description = "[group: g7k2]").flex)
+        val d = GroupMarker.write(FlexMarker.write("Bring ID", Flex.FIXED), GroupTag("g7k2", secondary = true))
+        assertEquals(GroupTag("g7k2", true), GroupMarker.read(d))
+        assertEquals(Flex.FIXED, FlexMarker.read(d))
+        assertEquals("[flex: fixed]\nBring ID", GroupMarker.write(d, null))
+        assertEquals(GroupTag("g7k2", false), GroupMarker.read("[group: G7K2]"))
+    }
+
+    @Test
     fun everythingElseIsFree() {
         assertEquals(Flex.FREE, rule("Work on: slides", 14, 0, 50).flex)
     }

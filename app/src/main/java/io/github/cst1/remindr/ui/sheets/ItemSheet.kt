@@ -285,7 +285,7 @@ private fun EventDetail(item: AgendaItem.Event, onDone: () -> Unit) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     e.description?.let { d ->
-        val clean = io.github.cst1.remindr.domain.MeetLink.stripInvite(io.github.cst1.remindr.domain.FlexMarker.write(io.github.cst1.remindr.domain.EnergyMarker.write(d, null), null))
+        val clean = io.github.cst1.remindr.domain.MeetLink.stripInvite(io.github.cst1.remindr.domain.GroupMarker.write(io.github.cst1.remindr.domain.FlexMarker.write(io.github.cst1.remindr.domain.EnergyMarker.write(d, null), null), null))
         if (!clean.isNullOrBlank()) Text(clean, style = MaterialTheme.typography.bodyMedium)
     }
     if (e.invited) {
@@ -326,7 +326,7 @@ private fun EventDetail(item: AgendaItem.Event, onDone: () -> Unit) {
             recurring = e.recurring, withPeople = e.guests || e.invited, call = item.meet != null, readOnly = !e.writable, canSplit = e.synced,
         )
         Text("When you drag things around", style = MaterialTheme.typography.labelLarge)
-        if (!rule.locked) {
+        if (!rule.locked && rule.flex != io.github.cst1.remindr.domain.Flex.ATTACHED) {
             val kinds = listOf(null, io.github.cst1.remindr.domain.Flex.FIXED, io.github.cst1.remindr.domain.Flex.FLEXIBLE, io.github.cst1.remindr.domain.Flex.FREE, io.github.cst1.remindr.domain.Flex.BACKGROUND)
             io.github.cst1.remindr.ui.common.ChoiceRow(listOf("Auto", "Fixed", "Flex", "Free", "Behind"), kinds.indexOf(marker), { i ->
                 marker = kinds[i]
@@ -339,6 +339,42 @@ private fun EventDetail(item: AgendaItem.Event, onDone: () -> Unit) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        val group = io.github.cst1.remindr.domain.GroupMarker.read(e.description)
+        if (group?.secondary != true && e.writable && !e.recurring && !rule.locked && item.end.isAfter(LocalDateTime.now())) {
+            var busy by remember { mutableStateOf(false) }
+            if (group == null) {
+                OutlinedButton(enabled = !busy, onClick = {
+                    busy = true
+                    scope.launch {
+                        val minutes = c.db.eventMeta().get(e.eventId)?.travelMinutes?.takeIf { it > 0 } ?: c.settings.current().commute.defaultMinutes
+                        val id = io.github.cst1.remindr.domain.GroupMarker.newId()
+                        val tag = io.github.cst1.remindr.domain.GroupTag(id, secondary = true)
+                        val notes = io.github.cst1.remindr.domain.GroupMarker.write(io.github.cst1.remindr.domain.EnergyMarker.write(null, io.github.cst1.remindr.domain.Energy.LOW), tag)
+                        c.calendar.setGroup(e.eventId, io.github.cst1.remindr.domain.GroupTag(id, secondary = false))
+                        c.calendar.insert(io.github.cst1.remindr.data.calendar.NewEvent(e.calendarId, "Travel to ${e.title}", item.start.minusMinutes(minutes.toLong()), item.start, false, description = notes, alertMinutes = 0))
+                        c.calendar.insert(io.github.cst1.remindr.data.calendar.NewEvent(e.calendarId, "Travel back from ${e.title}", item.end, item.end.plusMinutes(minutes.toLong()), false, description = notes, alertMinutes = null))
+                        c.nextUp.refresh()
+                        c.refreshWidgets()
+                        onDone()
+                    }
+                }) { Text("Add travel before and after") }
+                Text("They follow this event when you move or resize it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                OutlinedButton(enabled = !busy, onClick = {
+                    busy = true
+                    scope.launch {
+                        val zone = java.time.ZoneId.systemDefault()
+                        c.calendar.instances(item.start.minusHours(12).atZone(zone).toInstant(), item.end.plusHours(12).atZone(zone).toInstant())
+                            .filter { io.github.cst1.remindr.domain.GroupMarker.read(it.description) == io.github.cst1.remindr.domain.GroupTag(group.id, secondary = true) }
+                            .forEach { c.calendar.delete(it.eventId) }
+                        c.calendar.setGroup(e.eventId, null)
+                        c.nextUp.refresh()
+                        c.refreshWidgets()
+                        onDone()
+                    }
+                }) { Text("Remove travel") }
+            }
+        }
     }
     if (!e.allDay && item.end.isAfter(LocalDateTime.now())) {
         val openFocus = io.github.cst1.remindr.ui.focus.LocalOpenFocus.current

@@ -312,6 +312,22 @@ class CalendarRepository(private val context: Context) {
         )
     }
 
+    suspend fun group(eventId: Long): io.github.cst1.remindr.domain.GroupTag? = withContext(Dispatchers.IO) {
+        resolver.query(ContentUris.withAppendedId(Events.CONTENT_URI, eventId), arrayOf(Events.DESCRIPTION), null, null, null)
+            ?.use { if (it.moveToFirst()) io.github.cst1.remindr.domain.GroupMarker.read(it.getString(0)) else null }
+    }
+
+    suspend fun setGroup(eventId: Long, tag: io.github.cst1.remindr.domain.GroupTag?) = withContext(Dispatchers.IO) {
+        val current = resolver.query(
+            ContentUris.withAppendedId(Events.CONTENT_URI, eventId), arrayOf(Events.DESCRIPTION), null, null, null,
+        )?.use { if (it.moveToFirst()) it.getString(0) else null }
+        resolver.update(
+            ContentUris.withAppendedId(Events.CONTENT_URI, eventId),
+            ContentValues().apply { put(Events.DESCRIPTION, io.github.cst1.remindr.domain.GroupMarker.write(current, tag)) },
+            null, null,
+        )
+    }
+
     suspend fun moveOccurrence(eventId: Long, originalBegin: Instant, start: LocalDateTime, end: LocalDateTime): Long? = withContext(Dispatchers.IO) {
         val zone = ZoneId.systemDefault()
         val uri = runCatching {

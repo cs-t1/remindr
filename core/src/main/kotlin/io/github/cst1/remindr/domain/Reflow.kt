@@ -5,7 +5,7 @@ data class Span(val start: Int, val end: Int) {
     fun overlaps(o: Span) = start < o.end && o.start < end
 }
 
-enum class Flex { FIXED, FLEXIBLE, FREE, BACKGROUND }
+enum class Flex { FIXED, FLEXIBLE, FREE, BACKGROUND, ATTACHED }
 
 data class Limits(val window: Span? = null, val maxShift: Int? = null, val minLength: Int = Reflow.MIN_LENGTH)
 
@@ -15,7 +15,7 @@ data class Slot(val id: Long, val span: Span, val flex: Flex, val limits: Limits
     val movable: Boolean get() = flex != Flex.FIXED
 }
 
-enum class Refusal { WALL, OUT_OF_DAY, WINDOW, DRIFT }
+enum class Refusal { WALL, OUT_OF_DAY, WINDOW, DRIFT, ATTACHED }
 
 enum class Limit { DAY, WINDOW_START, WINDOW_END, DRIFT, MIN_LENGTH }
 

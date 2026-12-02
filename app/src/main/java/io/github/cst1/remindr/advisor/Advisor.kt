@@ -127,6 +127,13 @@ class Advisor(private val c: AppContainer) {
                     nextEvent?.let {
                         val meta = c.db.eventMeta().get(it.id) ?: EventMetaEntity(it.id)
                         c.db.eventMeta().upsert(meta.copy(travelMinutes = Duration.between(start, end).toMinutes().toInt()))
+                        if (it.movable && !it.start.isAfter(end.plusMinutes(5))) {
+                            val existing = c.calendar.group(it.id)?.takeIf { g -> !g.secondary }
+                            val group = existing?.id ?: io.github.cst1.remindr.domain.GroupMarker.newId().also { g ->
+                                c.calendar.setGroup(it.id, io.github.cst1.remindr.domain.GroupTag(g, secondary = false))
+                            }
+                            c.calendar.setGroup(id, io.github.cst1.remindr.domain.GroupTag(group, secondary = true))
+                        }
                     }
                     c.db.eventMeta().upsert(EventMetaEntity(id, travelMinutes = 0))
                 }

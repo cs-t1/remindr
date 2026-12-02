@@ -3,6 +3,23 @@ package io.github.cst1.remindr.domain
 import java.time.LocalDate
 import java.time.LocalDateTime
 
+data class GroupTag(val id: String, val secondary: Boolean)
+
+object GroupMarker {
+    private val regex = Regex("^\\[group: ([a-z0-9][a-z0-9-]{0,40})( secondary)?\\]\\s*\\n?", setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE))
+
+    fun read(description: String?): GroupTag? = description?.let { regex.find(it) }?.let { GroupTag(it.groupValues[1].lowercase(), it.groupValues[2].isNotEmpty()) }
+
+    fun write(description: String?, tag: GroupTag?): String {
+        val stripped = description?.replace(regex, "")?.trim().orEmpty()
+        if (tag == null) return stripped
+        val marker = "[group: ${tag.id}${if (tag.secondary) " secondary" else ""}]"
+        return if (stripped.isEmpty()) marker else "$marker\n$stripped"
+    }
+
+    fun newId(): String = "g" + (1..6).map { "abcdefghjkmnpqrstuvwxyz23456789".random() }.joinToString("")
+}
+
 object FlexMarker {
     private val regex = Regex("^\\[flex: (fixed|flexible|free|background)\\]\\s*\\n?", setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE))
 
@@ -40,6 +57,7 @@ object FlexRules {
         Flex.FIXED -> "Fixed: ${rule.why}"
         Flex.FREE -> "Free: ${rule.why}"
         Flex.BACKGROUND -> "Background: ${rule.why}"
+        Flex.ATTACHED -> "Attached: ${rule.why}"
         Flex.FLEXIBLE -> buildString {
             append("Flexible")
             rule.limits.window?.let { append(" between ${clock(it.start)} and ${clock(it.end)}") }
@@ -67,6 +85,7 @@ object FlexRules {
         if (withPeople) return FlexRule(Flex.FIXED, Limits(), "it involves other people", locked = true)
         if (recurring && !canSplit) return FlexRule(Flex.FIXED, Limits(), "it repeats in a calendar that isn't synced, where one day can't be moved on its own", locked = true)
         if (start.toLocalDate() != day || end.isAfter(day.plusDays(1).atStartOfDay())) return FlexRule(Flex.FIXED, Limits(), "it spans more than this day", locked = true)
+        if (GroupMarker.read(description)?.secondary == true) return FlexRule(Flex.ATTACHED, Limits(), "it's part of a group and moves with its main block")
         val length = java.time.Duration.between(start, end).toMinutes().toInt()
         val byTitle = titles.firstOrNull { it.pattern.containsMatchIn(title) }
         val titleLimits = byTitle?.let { Limits(window = it.window, minLength = minOf(it.minLength, length).coerceAtLeast(Reflow.MIN_LENGTH)) }
@@ -75,7 +94,7 @@ object FlexRules {
             Flex.FIXED -> return FlexRule(Flex.FIXED, Limits(), "you marked it fixed")
             Flex.FLEXIBLE -> return FlexRule(Flex.FLEXIBLE, flexibleLimits, "you marked it flexible")
             Flex.FREE -> return FlexRule(Flex.FREE, Limits(), "you marked it free")
-            Flex.BACKGROUND, null -> {}
+            Flex.BACKGROUND, Flex.ATTACHED, null -> {}
         }
         if (!end.isAfter(now)) return FlexRule(Flex.FIXED, Limits(), "it already happened")
         if (!start.isAfter(now)) return FlexRule(Flex.FIXED, Limits(), "it's happening now")

@@ -1,5 +1,11 @@
 package io.github.cst1.remindr.ui.agenda
 
+import io.github.cst1.remindr.domain.Plan
+import io.github.cst1.remindr.domain.Member
+import io.github.cst1.remindr.domain.GroupReflow
+import io.github.cst1.remindr.domain.GroupMarker
+import io.github.cst1.remindr.domain.Flex
+import io.github.cst1.remindr.domain.Edit
 import io.github.cst1.remindr.domain.ReflowResult
 import io.github.cst1.remindr.domain.Refusal
 import io.github.cst1.remindr.domain.Limit
@@ -467,47 +473,42 @@ private fun DayColumn(
             )
         }
     }
-    val slots = placed.mapIndexedNotNull { i, p ->
+    val members = placed.mapIndexedNotNull { i, p ->
         val e = p.item as? AgendaItem.Event ?: return@mapIndexedNotNull null
         if (p.short || p.background || e.allDay || e.event.declined) return@mapIndexedNotNull null
         val rule = rules[i]!!
-        Slot(i.toLong(), Span(p.startMin, p.endMin), rule.flex, rule.limits)
+        Member(i.toLong(), Span(p.startMin, p.endMin), rule.flex, rule.limits, GroupMarker.read(e.event.description)?.id)
     }
+    val slots = members.map { Slot(it.id, it.span, it.flex, it.limits) }
     var selected by remember(day) { mutableStateOf<Long?>(null) }
     var drag by remember(day) { mutableStateOf<Drag?>(null) }
     var held by remember(day) { mutableStateOf<Map<Long, Span>?>(null) }
-    fun clamped(d: Drag): Pair<Span, Limit?> {
-        val slot = slots.first { it.id == d.id }
-        val o = slot.span
-        val delta = Reflow.snap(d.dy / hourPx * 60.0)
-        val raw = when (d.mode) {
-            DragMode.MOVE -> Span(o.start + delta, o.end + delta)
-            DragMode.TOP -> Span(o.start + delta, o.end)
-            DragMode.BOTTOM -> Span(o.start, o.end + delta)
-        }
-        return Reflow.clamp(slot, raw, moving = d.mode == DragMode.MOVE)
-    }
-    fun target(d: Drag): Span = clamped(d).first
-    val limitHit = drag?.let { clamped(it).second }
-    val preview = drag?.let { d -> target(d).let { t -> t to Reflow.apply(slots, d.id, t) } }
-    LaunchedEffect(preview?.first) { if (preview != null) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove) }
-    val positions: Map<Long, Span> = when {
-        preview == null -> held.orEmpty()
-        preview.second.ok -> preview.second.placed
-        else -> mapOf(drag!!.id to preview.first)
-    }
+    fun planFor(d: Drag): Plan = GroupReflow.plan(
+        members, d.id,
+        when (d.mode) {
+            DragMode.MOVE -> Edit.MOVE
+            DragMode.TOP -> Edit.START
+            DragMode.BOTTOM -> Edit.END
+        },
+        Reflow.snap(d.dy / hourPx * 60.0),
+    )
+    val preview = drag?.let(::planFor)
+    val limitHit = preview?.limit
+    val lifted = drag?.let { d -> GroupReflow.groupOf(members, d.id).map { it.id }.toSet() }.orEmpty()
+    LaunchedEffect(preview?.placed?.get(preview.lead)) { if (preview != null) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove) }
+    val positions: Map<Long, Span> = preview?.placed ?: held.orEmpty()
     fun commit() {
         val d = drag ?: return
         drag = null
-        val t = target(d)
-        val r = Reflow.apply(slots, d.id, t)
-        if (!r.ok) {
-            edit?.onRefuse?.invoke(refusal(r, d.id, slots, placed, rules))
+        val plan = planFor(d)
+        if (!plan.ok) {
+            edit?.onRefuse?.invoke(refusal(plan, d.id, slots, placed, rules))
             return
         }
-        val changed = r.placed.filter { (id, span) -> slots.first { it.id == id }.span != span }
+        val changed = plan.placed.entries.filter { (id, span) -> members.first { it.id == id }.span != span }
+            .sortedBy { if (it.key == plan.lead) 0 else 1 }
         if (changed.isEmpty()) return
-        held = r.placed
+        held = plan.placed
         edit?.onReflow?.invoke(
             changed.map { (id, span) ->
                 Moved(placed[id.toInt()].item as AgendaItem.Event, day.date.atStartOfDay().plusMinutes(span.start.toLong()), day.date.atStartOfDay().plusMinutes(span.end.toLong()))
@@ -528,8 +529,8 @@ private fun DayColumn(
             val id = index.toLong()
             val slot = slots.firstOrNull { it.id == id }
             val span = positions[id] ?: Span(p.startMin, p.endMin)
-            val active = drag?.id == id
-            val invalid = active && preview?.second?.ok == false
+            val active = id in lifted
+            val invalid = active && preview?.ok == false
             val startMin by androidx.compose.animation.core.animateFloatAsState(span.start.toFloat(), label = "start")
             val lengthMin by androidx.compose.animation.core.animateFloatAsState(span.length.toFloat(), label = "length")
             val top = hourHeight * (startMin / 60f)
@@ -574,11 +575,11 @@ private fun DayColumn(
             }
             val label = if (focus) {
                 "${day.date.atStartOfDay().plusMinutes(span.start.toLong()).format(timeFormat)} – ${day.date.atStartOfDay().plusMinutes(span.end.toLong()).format(timeFormat)}" +
-                    (if (active) limitNote(limitHit) else null)?.let { " · $it" }.orEmpty()
+                    (if (active && id == preview?.lead) limitNote(limitHit) else null)?.let { " · $it" }.orEmpty()
             } else {
                 null
             }
-            if (selected == id && drag?.mode != DragMode.MOVE) {
+            if (selected == id && drag?.mode != DragMode.MOVE && slot?.flex != Flex.ATTACHED) {
                 listOf(DragMode.TOP, DragMode.BOTTOM).forEach { mode ->
                     val y = if (mode == DragMode.TOP) top - 12.dp else top + maxOf(height, 24.dp) - 12.dp
                     Box(
@@ -744,16 +745,17 @@ private fun limitNote(limit: Limit?): String? = when (limit) {
     null -> null
 }
 
-private fun refusal(r: ReflowResult, held: Long, slots: List<Slot>, placed: List<Placed>, rules: List<FlexRule?>): String {
+private fun refusal(r: Plan, held: Long, slots: List<Slot>, placed: List<Placed>, rules: List<FlexRule?>): String {
     val blocker = r.blocker!!
     val title = placed[blocker.toInt()].item.title
     val limits = slots.firstOrNull { it.id == blocker }?.limits
     val clock = { m: Int -> "%02d:%02d".format(m / 60 % 24, m % 60) }
     return when (r.refusal) {
         Refusal.WALL -> "$title stays put: ${rules[blocker.toInt()]?.why}"
-        Refusal.OUT_OF_DAY -> if (blocker == held) "That would leave the day" else "No room: $title would be pushed out of the day"
+        Refusal.OUT_OF_DAY -> if (blocker == held || blocker == r.lead) "That would leave the day" else "No room: $title would be pushed out of the day"
         Refusal.WINDOW -> "No room: $title has to stay between ${limits?.window?.let { clock(it.start) }} and ${limits?.window?.let { clock(it.end) }}"
         Refusal.DRIFT -> "No room: $title can only move ${limits?.maxShift?.let { if (it % 60 == 0) "${it / 60} h" else "$it min" }}"
+        Refusal.ATTACHED -> "$title follows ${placed[r.lead.toInt()].item.title}: resize that instead"
         null -> "That doesn't fit"
     }
 }
