@@ -313,6 +313,7 @@ private struct WeekGrid: View {
     private func plan(_ drag: WeekDrag, days: [Date], events: [Event]) -> DragPreview? {
         let cal = Calendar.current
         guard let held = events.first(where: { $0.id == drag.id }) else { return nil }
+        if let main = behindMain(of: held, events) { return planBehind(drag, main: main, held: held, events: events) }
         let from = cal.startOfDay(for: held.start)
         let to = cal.date(byAdding: .day, value: drag.days, to: from)!
         var p = DragPreview(from: from, to: to)
@@ -329,7 +330,7 @@ private struct WeekGrid: View {
         }
         func minutes(_ d: Date) -> Int { Int((d.timeIntervalSince(to) / 60).rounded()) }
         let horizon = min(Reflow.day + 12 * 60, max(Reflow.day, pool.map { minutes($0.0.end) }.max() ?? Reflow.day))
-        var rules = pool.map { pair in pair.1.start < to ? FlexRule(.fixed, Limits(), "it started the day before", locked: true) : store.rule(pair.1) }
+        var rules = pool.map { pair in fixedRule(pair.1, day: to, events: events) ?? store.rule(pair.1) }
         if horizon > Reflow.day {
             let next = cal.date(byAdding: .day, value: 1, to: to)!
             let ids = Set(pool.map(\.0.id))
@@ -339,7 +340,7 @@ private struct WeekGrid: View {
             }
         }
         var members = pool.enumerated().map { i, pair in
-            Member(id: i, span: Span(minutes(pair.0.start), minutes(pair.0.end)), flex: rules[i].flex, limits: rules[i].limits, group: pair.0.group?.id)
+            Member(id: i, span: Span(minutes(pair.0.start), minutes(pair.0.end)), flex: rules[i].flex, limits: rules[i].limits, group: behindMain(of: pair.1, events) == nil ? pair.0.group?.id : nil)
         }
         guard let heldIndex = pool.firstIndex(where: { $0.0.id == held.id }) else { return nil }
         let overlap = NSEvent.modifierFlags.contains(.option)
@@ -369,6 +370,103 @@ private struct WeekGrid: View {
         }
         p.moves.sort { a, _ in a.0.id == lead.id }
         if delta == 0 && drag.days == 0 { p.note = nil }
+        return p
+    }
+
+    private func behindMain(of e: Event, _ events: [Event]) -> Event? {
+        let movableBehind = { (x: Event) in DayColumn.behind(x) && x.end.timeIntervalSince(x.start) < 86400 && !x.allDay }
+        if movableBehind(e) { return e }
+        guard let g = e.group, g.secondary else { return nil }
+        return events.first { $0.id != e.id && $0.group == GroupTag(id: g.id, secondary: false) && movableBehind($0) }
+    }
+
+    private func fixedRule(_ e: Event, day: Date, events: [Event]) -> FlexRule? {
+        if e.start < day { return FlexRule(.fixed, Limits(), "it started the day before", locked: true) }
+        if let main = behindMain(of: e, events), main.id != e.id { return FlexRule(.fixed, Limits(), "it's travel for \(main.title), drag that instead", locked: true) }
+        return nil
+    }
+
+    private func planBehind(_ drag: WeekDrag, main: Event, held: Event, events: [Event]) -> DragPreview? {
+        let cal = Calendar.current
+        let from = cal.startOfDay(for: main.start)
+        let to = cal.date(byAdding: .day, value: drag.days, to: from)!
+        var p = DragPreview(from: from, to: to)
+        let legs = main.group.map { g in timed(events, on: from).filter { $0.id != main.id && $0.group?.id == g.id } } ?? []
+        let own = [main] + legs
+        p.own = Set(own.map(\.id))
+        if held.id != main.id && drag.edit != .move {
+            p.note = "\(held.title) follows \(main.title): resize that instead"
+            p.blocker = held.id
+            return p
+        }
+        func minutes(_ d: Date) -> Int { Int((d.timeIntervalSince(to) / 60).rounded()) }
+        func date(_ m: Int) -> Date { to.addingTimeInterval(TimeInterval(m * 60)) }
+        func shifted(_ e: Event) -> Event {
+            drag.days == 0 ? e : e.moved(cal.date(byAdding: .day, value: drag.days, to: e.start)!, cal.date(byAdding: .day, value: drag.days, to: e.end)!)
+        }
+        if drag.days != 0 { p.carried = own.map(shifted) }
+        let delta = Reflow.snap(drag.minutes)
+        let m = shifted(main)
+        let was = Span(minutes(m.start), minutes(m.end))
+        let now = switch drag.edit {
+        case .move: Span(was.start + delta, was.end + delta)
+        case .start: Span(min(was.start + delta, was.end - Reflow.minLength), was.end)
+        case .end: Span(was.start, max(was.end + delta, was.start + Reflow.minLength))
+        }
+        var spans: [String: Span] = [main.id: now]
+        var originals: [String: Span] = [:]
+        for l in legs {
+            let b = shifted(l)
+            let s = Span(minutes(b.start), minutes(b.end))
+            let by = s.start < was.start ? now.start - was.start : now.end - was.end
+            originals[l.id] = s
+            spans[l.id] = Span(s.start + by, s.end + by)
+        }
+        if spans.values.contains(where: { $0.start < 0 || $0.end > Reflow.day }) {
+            p.note = "That would leave the day"
+            p.blocker = main.id
+            for (id, sp) in spans { p.spans[id] = DateInterval(start: date(sp.start), end: date(sp.end)) }
+            return p
+        }
+        let movable = { (e: Event) in !e.declined && !DayColumn.behind(e) && !DayColumn.isShort(e) }
+        let others = timed(events, on: to).filter(movable).filter { !p.own.contains($0.id) }
+        let rules = others.map { fixedRule($0, day: to, events: events) ?? store.rule($0) }
+        var current = others.map { Span(minutes($0.start), minutes($0.end)) }
+        let overlap = NSEvent.modifierFlags.contains(.option)
+        var placedLegs: [Span] = []
+        if !overlap {
+            for l in legs.sorted(by: { spans[$0.id]!.start < spans[$1.id]!.start }) {
+                let target = spans[l.id]!
+                let orig = originals[l.id]!
+                var members = others.enumerated().map { i, o in
+                    Member(id: i, span: current[i], flex: rules[i].flex, limits: rules[i].limits, group: behindMain(of: o, events) == nil ? o.group?.id : nil)
+                }
+                let legId = members.count
+                members.append(Member(id: legId, span: orig, flex: .free))
+                for (k, w) in placedLegs.enumerated() { members.append(Member(id: legId + 1 + k, span: w, flex: .fixed)) }
+                let r = GroupReflow.plan(members, held: legId, edit: .move, delta: target.start - orig.start)
+                if let b = r.blocker {
+                    p.blocker = b < others.count ? others[b].id : main.id
+                    p.note = b < others.count ? "No room for \(l.title): \(others[b].title) \(rules[b].flex == .fixed ? "stays put: \(rules[b].why)" : "can't move out of the way")" : "That doesn't fit"
+                    for (id, sp) in spans { p.spans[id] = DateInterval(start: date(sp.start), end: date(sp.end)) }
+                    return p
+                }
+                for (i, sp) in r.placed where i < others.count { current[i] = sp }
+                placedLegs.append(target)
+            }
+        }
+        p.ok = true
+        for (id, sp) in spans { p.spans[id] = DateInterval(start: date(sp.start), end: date(sp.end)) }
+        for e in own {
+            let sp = spans[e.id]!
+            let s = date(sp.start), en = date(sp.end)
+            if s != e.start || en != e.end { p.moves.append((e, s, en)) }
+        }
+        for (i, o) in others.enumerated() where current[i] != Span(minutes(o.start), minutes(o.end)) {
+            p.spans[o.id] = DateInterval(start: date(current[i].start), end: date(current[i].end))
+            p.moves.append((o, date(current[i].start), date(current[i].end)))
+        }
+        p.note = overlap ? "Overlapping, nothing moves aside (⌥)" : nil
         return p
     }
 
@@ -436,8 +534,19 @@ private struct DayColumn: View {
                 ForEach(behind) { e in
                     let top = max(0, e.start.timeIntervalSince(dayStart)) / 3600 * hourHeight
                     let bottom = min(24 * 3600, e.end.timeIntervalSince(dayStart)) / 3600 * hourHeight
-                    BehindBlock(event: e)
+                    let lifted = preview?.own.contains(e.id) ?? false
+                    BehindBlock(event: e, lifted: lifted, refused: lifted && preview?.ok == false)
                         .frame(width: geo.size.width - 2, height: max(0, bottom - top - 1))
+                        .gesture(
+                            DragGesture(minimumDistance: 4, coordinateSpace: .global)
+                                .onChanged { v in
+                                    guard e.end.timeIntervalSince(e.start) < 86400, !e.allDay else { return }
+                                    let raw = Int((v.translation.width / max(1, geo.size.width)).rounded())
+                                    set(WeekDrag(id: e.id, edit: .move, minutes: Double(Reflow.snap(v.translation.height / hourHeight * 60)), days: min(count - 1 - index, max(-index, raw))))
+                                }
+                                .onEnded { _ in end() }
+                        )
+                        .opacity(ghosts.contains(e.id) ? 0.3 : 1)
                         .offset(x: 1, y: top)
                 }
                 ForEach(placed) { p in
@@ -451,7 +560,7 @@ private struct DayColumn: View {
                         locked: rule.flex == .fixed && p.event.end > now, resizable: (!dragging || lifted) && rule.flex != .fixed && rule.flex != .attached && p.height >= 28,
                         attached: rule.flex == .attached,
                         resize: { edit, dy in
-                            drag = WeekDrag(id: p.event.id, edit: edit, minutes: dy / hourHeight * 60, days: 0)
+                            set(WeekDrag(id: p.event.id, edit: edit, minutes: Double(Reflow.snap(dy / hourHeight * 60)), days: 0))
                         },
                         end: end
                     )
@@ -460,7 +569,7 @@ private struct DayColumn: View {
                         DragGesture(minimumDistance: 4, coordinateSpace: .global)
                             .onChanged { v in
                                 let raw = Int((v.translation.width / max(1, geo.size.width)).rounded())
-                                drag = WeekDrag(id: p.event.id, edit: .move, minutes: v.translation.height / hourHeight * 60, days: min(count - 1 - index, max(-index, raw)))
+                                set(WeekDrag(id: p.event.id, edit: .move, minutes: Double(Reflow.snap(v.translation.height / hourHeight * 60)), days: min(count - 1 - index, max(-index, raw))))
                             }
                             .onEnded { _ in end() }
                     )
@@ -480,6 +589,10 @@ private struct DayColumn: View {
     }
 
     private static let tagHeight: Double = 16
+
+    private func set(_ d: WeekDrag) {
+        if drag != d { drag = d }
+    }
 
     static func isShort(_ e: Event) -> Bool { e.end.timeIntervalSince(e.start) < 20 * 60 }
 
@@ -530,22 +643,30 @@ private struct DayColumn: View {
 
 private struct BehindBlock: View {
     let event: Event
+    var lifted = false
+    var refused = false
     @State private var detail = false
 
     var body: some View {
-        Text(event.title)
-            .font(.caption2.weight(.medium))
-            .foregroundStyle(event.color)
-            .lineLimit(1)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-            .background(event.color.opacity(0.07), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(event.color.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
-            .contentShape(Rectangle())
-            .onTapGesture { detail = true }
-            .popover(isPresented: $detail, arrowEdge: .trailing) { EventDetail(event: event, dismiss: { detail = false }) }
-            .help("\(event.title) · in the background, other blocks can sit on top")
+        let tint = refused ? Color.red : event.color
+        VStack(alignment: .trailing, spacing: 1) {
+            HStack(spacing: 3) {
+                if event.group != nil { Image(systemName: "link").font(.system(size: 7.5, weight: .bold)) }
+                Text(event.title).font(.system(size: 10, weight: .semibold))
+            }
+            Text(event.timeLabel()).font(.system(size: 9)).monospacedDigit().opacity(0.8)
+        }
+        .foregroundStyle(tint)
+        .lineLimit(1)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+        .background(tint.opacity(lifted ? 0.2 : 0.09), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(tint.opacity(lifted ? 0.8 : 0.4), style: StrokeStyle(lineWidth: lifted ? 1.5 : 1, dash: [3, 3])))
+        .contentShape(Rectangle())
+        .onTapGesture { detail = true }
+        .popover(isPresented: $detail, arrowEdge: .trailing) { EventDetail(event: event, dismiss: { detail = false }) }
+        .help("\(event.title) · in the background, other blocks can sit on top")
     }
 }
 

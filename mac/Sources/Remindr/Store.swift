@@ -796,6 +796,11 @@ final class Store {
             ev(43, "Travel back from Bank", at(2, 12), at(2, 12, 30), .orange, "Personal", energy: .low, notes: "[group: gbank1 secondary]\n[energy: low]"),
             ev(44, "Lunch", at(2, 12, 30), at(2, 13, 30), .green, "Personal"),
             ev(45, "Sleep / wind down", at(1, 22, 30), at(2, 7), .mint, "Personal"),
+            ev(46, "→ Office", at(3, 8, 30), at(3, 9), .pink, "Personal", notes: "[group: goffice secondary]"),
+            ev(47, "Office · La Défense", at(3, 9), at(3, 17), .indigo, "Work", loc: "Tour First", notes: "[flex: background]\n[group: goffice]"),
+            ev(48, "← home", at(3, 17), at(3, 17, 30), .pink, "Personal", notes: "[group: goffice secondary]"),
+            ev(49, "Call with Sam", at(3, 11), at(3, 11, 30), .blue, "Work"),
+            ev(50, "Gym", at(3, 17, 30), at(3, 18, 30), .orange, "Health"),
         ]
         tasks = [
             TaskItem(id: "t1", title: "Send the invoice", notes: nil, due: at(-1, 0), hasTime: false, listId: "l1", listTitle: "Work", color: .blue, priority: 1, recurring: false),
