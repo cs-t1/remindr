@@ -25,6 +25,7 @@ struct Event: Identifiable, Hashable {
 
     var background: Bool { FlexRules.isBackground(rawNotes) }
     var group: GroupTag? { GroupMarker.read(rawNotes) }
+    var task: TaskTag? { TaskMarker.read(rawNotes) }
 
     func moved(_ start: Date, _ end: Date) -> Event {
         var copy = self
@@ -76,6 +77,8 @@ struct TaskItem: Identifiable, Hashable {
     let color: Color
     let priority: Int
     let recurring: Bool
+    var uid = ""
+    var length: Int? = nil
 }
 
 struct FocusTimer: Equatable {

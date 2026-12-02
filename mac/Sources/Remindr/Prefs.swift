@@ -37,6 +37,9 @@ struct Prefs: Equatable {
     var dayFirst = true
     var floatingTimer = false
     var quickSchedules = QuickSchedule.defaults
+    var planStart = 9 * 60
+    var planEnd = 20 * 60
+    var autoPlan = true
 
     private static let d = UserDefaults.standard
 
@@ -50,6 +53,9 @@ struct Prefs: Equatable {
         p.leadMinutes = d.object(forKey: "leadMinutes") as? Int ?? 5
         p.dayFirst = d.object(forKey: "dayFirst") as? Bool ?? true
         p.floatingTimer = d.bool(forKey: "floatingTimer")
+        p.planStart = d.object(forKey: "planStart") as? Int ?? 9 * 60
+        p.planEnd = d.object(forKey: "planEnd") as? Int ?? 20 * 60
+        p.autoPlan = d.object(forKey: "autoPlan") as? Bool ?? true
         if let data = d.data(forKey: "quickSchedules"), let list = try? JSONDecoder().decode([QuickSchedule].self, from: data) {
             p.quickSchedules = list
         }
@@ -67,6 +73,9 @@ struct Prefs: Equatable {
         d.set(dayFirst, forKey: "dayFirst")
         d.set(floatingTimer, forKey: "floatingTimer")
         d.set(try? JSONEncoder().encode(quickSchedules), forKey: "quickSchedules")
+        d.set(planStart, forKey: "planStart")
+        d.set(planEnd, forKey: "planEnd")
+        d.set(autoPlan, forKey: "autoPlan")
     }
 }
 

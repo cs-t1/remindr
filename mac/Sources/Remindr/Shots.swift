@@ -35,6 +35,15 @@ enum Shots {
             ("detail", AnyView(store.events.first { $0.id == "s42" }.map { EventDetail(event: $0, dismiss: {}) }), CGSize(width: 340, height: 330)),
             ("timer", AnyView(TimerFace(now: Date(), close: {}).frame(width: 300, height: 132)), CGSize(width: 300, height: 132)),
         ]
+        draw(views, store: store, to: dir)
+        let before = UserDefaults.standard.string(forKey: "sidebarList")
+        UserDefaults.standard.set("tasks", forKey: "sidebarList")
+        store.planTasks()
+        draw([("week-planned", shell(.agenda), wide), ("tasks-planned", shell(.tasks), wide)], store: store, to: dir)
+        UserDefaults.standard.set(before, forKey: "sidebarList")
+    }
+
+    private static func draw(_ views: [(String, AnyView, CGSize)], store: Store, to dir: URL) {
         for scheme in [ColorScheme.light, .dark] {
             for (name, view, size) in views {
                 let content = view

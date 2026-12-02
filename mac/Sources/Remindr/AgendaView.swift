@@ -77,6 +77,7 @@ private struct DragPreview {
     var blocker: String?
     var note: String?
     var moves: [(Event, Date, Date)] = []
+    var copy = false
 }
 
 private struct WeekGrid: View {
@@ -327,7 +328,9 @@ private struct WeekGrid: View {
             }
         }
         guard let d = drag, let p = plan(d, days: days, events: store.visible) else { return }
-        if p.ok {
+        if p.ok && p.copy {
+            if let held = store.visible.first(where: { $0.id == d.id }), let at = p.spans[d.id]?.start, at != held.start { store.duplicate(held, to: at) }
+        } else if p.ok {
             if !p.moves.isEmpty { store.reflow(p.moves) }
         } else if let note = p.note {
             store.toast = note
@@ -367,7 +370,10 @@ private struct WeekGrid: View {
             Member(id: i, span: Span(minutes(pair.0.start), minutes(pair.0.end)), flex: rules[i].flex, limits: rules[i].limits, group: behindMain(of: pair.1, events) == nil ? pair.0.group?.id : nil)
         }
         guard let heldIndex = pool.firstIndex(where: { $0.0.id == held.id }) else { return nil }
-        let overlap = NSEvent.modifierFlags.contains(.option)
+        let copy = NSEvent.modifierFlags.contains(.command) && drag.edit == .move
+        p.copy = copy
+        let overlap = copy || NSEvent.modifierFlags.contains(.option)
+        if copy { members = members.filter { $0.id == heldIndex }.map { Member(id: $0.id, span: $0.span, flex: $0.flex == .attached ? .free : $0.flex, limits: $0.limits) } }
         let ownMembers = GroupReflow.groupOf(members, heldIndex)
         let ownIds = Set(ownMembers.map(\.id))
         let ownSpan = Span(ownMembers.map(\.span.start).min()!, ownMembers.map(\.span.end).max()!)
@@ -390,7 +396,7 @@ private struct WeekGrid: View {
             p.note = refusal(r, pool.map(\.0), members, rules)
             return p
         }
-        p.note = overlap ? "Overlapping, nothing moves aside (⌥)" : reach.passed.map { "Jumps past \(pool[$0].0.title)" } ?? limitNote(r.limit, rules[r.lead], lead)
+        p.note = copy ? "Copy \(held.title) here (⌘)" : overlap ? "Overlapping, nothing moves aside (⌥)" : reach.passed.map { "Jumps past \(pool[$0].0.title)" } ?? limitNote(r.limit, rules[r.lead], lead)
         for (i, pair) in pool.enumerated() {
             guard let s = p.spans[pair.0.id], s.start != pair.1.start || s.end != pair.1.end else { continue }
             p.moves.append((pair.1, s.start, s.end))
@@ -542,6 +548,7 @@ private struct DayColumn: View {
     let live: LiveDrag
     @Binding var drag: WeekDrag?
     let end: () -> Void
+    @State private var dropping = false
     private static let minHeight: Double = 20
 
     private struct Placed: Identifiable {
@@ -636,6 +643,16 @@ private struct DayColumn: View {
                 }
             }
             .animation(.snappy(duration: 0.18), value: events.map { [$0.start, $0.end] })
+            .overlay {
+                if dropping { RoundedRectangle(cornerRadius: 4).fill(Color.accentColor.opacity(0.08)).allowsHitTesting(false) }
+            }
+            .contentShape(Rectangle())
+            .dropDestination(for: String.self) { items, location in
+                guard let s = items.first, s.hasPrefix("task:"), let t = store.tasks.first(where: { $0.id == String(s.dropFirst(5)) }) else { return false }
+                let minutes = min(24 * 60 - 15, max(0, Reflow.snap(location.y / hourHeight * 60 - 15)))
+                store.timebox(t, at: dayStart.addingTimeInterval(TimeInterval(minutes * 60)))
+                return true
+            } isTargeted: { dropping = $0 }
         }
     }
 
@@ -732,7 +749,24 @@ private struct BehindBlock: View {
         .contentShape(Rectangle())
         .onTapGesture { detail = true }
         .popover(isPresented: $detail, arrowEdge: .trailing) { EventDetail(event: event, dismiss: { detail = false }) }
+        .modifier(EventMenu(event: event))
         .help("\(event.title) · in the background, other blocks can sit on top")
+    }
+}
+
+private struct EventMenu: ViewModifier {
+    @Environment(Store.self) private var store
+    let event: Event
+
+    func body(content: Content) -> some View {
+        content.contextMenu {
+            let cal = Calendar.current
+            Button("Duplicate") { store.duplicate(event, to: event.start) }
+            Button("Duplicate to Tomorrow") { store.duplicate(event, to: cal.date(byAdding: .day, value: 1, to: event.start)!) }
+            Button("Duplicate to Next Week") { store.duplicate(event, to: cal.date(byAdding: .day, value: 7, to: event.start)!) }
+            Divider()
+            Button("Open in Calendar") { store.openInCalendar(event) }
+        }
     }
 }
 
@@ -782,6 +816,7 @@ private struct ShortTag: View {
         .contentShape(Rectangle())
         .onTapGesture { detail = true }
         .popover(isPresented: $detail, arrowEdge: .trailing) { EventDetail(event: event, dismiss: { detail = false }) }
+        .modifier(EventMenu(event: event))
         .help("\(event.title) · \(Fmt.time.string(from: event.start))")
     }
 }
@@ -983,6 +1018,7 @@ private struct WeekEvent: View {
         .contentShape(Rectangle())
         .onTapGesture { detail = true }
         .popover(isPresented: $detail, arrowEdge: .trailing) { EventDetail(event: event, dismiss: { detail = false }) }
+        .modifier(EventMenu(event: event))
         .help("\(event.title) · \(event.timeLabel())")
     }
 

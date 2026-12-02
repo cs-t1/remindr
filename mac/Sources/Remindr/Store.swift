@@ -129,6 +129,7 @@ final class Store {
                     guard let self else { return }
                     self.tasks = pairs.map(\.0)
                     self.ekReminders = Dictionary(pairs.map { ($0.0.id, $0.1) }, uniquingKeysWith: { a, _ in a })
+                    self.autoPlanIfNeeded()
                 }
             }
         }
@@ -156,7 +157,7 @@ final class Store {
             end: e.endDate,
             allDay: e.isAllDay,
             location: (e.location ?? "").isEmpty ? nil : e.location,
-            notes: MeetLink.stripInvite(notes.map { GroupMarker.write(FlexMarker.write(EnergyMarker.write($0, nil), nil), nil) }),
+            notes: MeetLink.stripInvite(notes.map { TaskMarker.write(GroupMarker.write(FlexMarker.write(EnergyMarker.write($0, nil), nil), nil), nil) }).flatMap { $0.isEmpty ? nil : $0 },
             color: Self.ownColor(e) ?? Color(cg: e.calendar?.cgColor),
             calendarId: e.calendar?.calendarIdentifier ?? "",
             calendarTitle: e.calendar?.title ?? "",
@@ -191,14 +192,16 @@ final class Store {
         return TaskItem(
             id: r.calendarItemIdentifier,
             title: (r.title ?? "").isEmpty ? "(No title)" : r.title!,
-            notes: (r.notes ?? "").isEmpty ? nil : r.notes,
+            notes: LengthMarker.write(r.notes, nil).isEmpty ? nil : LengthMarker.write(r.notes, nil),
             due: due,
             hasTime: comps?.hour != nil,
             listId: r.calendar?.calendarIdentifier ?? "",
             listTitle: r.calendar?.title ?? "",
             color: Color(cg: r.calendar?.cgColor),
             priority: r.priority,
-            recurring: r.hasRecurrenceRules
+            recurring: r.hasRecurrenceRules,
+            uid: r.calendarItemExternalIdentifier ?? r.calendarItemIdentifier,
+            length: LengthMarker.read(r.notes)
         )
     }
 
@@ -348,7 +351,11 @@ final class Store {
             + (moves.count > 1 ? " · \(moves.count - 1) more shifted" : "")
         if sample {
             let before = events
-            for (e, s, end) in moves { if let i = events.firstIndex(where: { $0.id == e.id }) { events[i] = e.moved(s, end) } }
+            for (e, s, end) in moves {
+                guard let i = events.firstIndex(where: { $0.id == e.id }) else { continue }
+                events[i] = e.moved(s, end)
+                if let tag = e.task, tag.auto { events[i].rawNotes = TaskMarker.write(e.rawNotes, TaskTag(uid: tag.uid, auto: false)) }
+            }
             toastUndo = { [weak self] in self?.events = before }
             toast = text
             return
@@ -360,6 +367,7 @@ final class Store {
                 let original = (ekEvent.startDate!, ekEvent.endDate!)
                 ekEvent.startDate = s
                 ekEvent.endDate = end
+                if let tag = TaskMarker.read(ekEvent.notes), tag.auto { ekEvent.notes = TaskMarker.write(ekEvent.notes, TaskTag(uid: tag.uid, auto: false)) }
                 try ek.save(ekEvent, span: .thisEvent, commit: false)
                 done.append((ekEvent, original.0, original.1))
             }
@@ -541,14 +549,20 @@ final class Store {
     // MARK: Tasks
 
     func complete(_ t: TaskItem) {
+        let later = events.filter { $0.task?.uid == t.uid && $0.start > Date() }
         guard let r = ekReminders[t.id] else {
-            if sample { tasks.removeAll { $0.id == t.id } }
+            if sample {
+                tasks.removeAll { $0.id == t.id }
+                events.removeAll { e in later.contains { $0.id == e.id } }
+            }
             return
         }
         r.isCompleted = true
         do {
             try ek.save(r, commit: true)
-            toast = "Done: \(t.title)"
+            for e in later { if let x = ekEvents[e.id] { try? ek.remove(x, span: .thisEvent, commit: false) } }
+            try? ek.commit()
+            toast = "Done: \(t.title)" + (later.isEmpty ? "" : " · its planned slot is cleared")
             reload()
         } catch {
             toast = "Couldn't update it: \(error.localizedDescription)"
@@ -581,6 +595,157 @@ final class Store {
         } catch {
             toast = "Couldn't add it: \(error.localizedDescription)"
         }
+    }
+
+    struct Draft {
+        let title: String
+        let start: Date
+        let end: Date
+        let notes: String?
+        let location: String?
+        let calendarId: String?
+    }
+
+    private func draft(_ e: Event) -> Draft {
+        Draft(title: e.title, start: e.start, end: e.end, notes: e.rawNotes, location: e.location, calendarId: e.calendarId)
+    }
+
+    @discardableResult
+    private func create(_ drafts: [Draft]) -> [String] {
+        if sample {
+            var ids: [String] = []
+            for d in drafts {
+                let id = "s\(UUID().uuidString.prefix(8))"
+                let like = events.first { $0.calendarId == d.calendarId }
+                events.append(Event(id: id, ekId: id, title: d.title, start: d.start, end: d.end, allDay: false, location: d.location, notes: nil,
+                                    color: like?.color ?? .accentColor, calendarId: d.calendarId ?? "Personal", calendarTitle: like?.calendarTitle ?? "Personal",
+                                    writable: true, recurring: false, energy: EnergyMarker.read(d.notes), meet: nil, reply: nil, rawNotes: d.notes))
+                ids.append(id)
+            }
+            events.sort { $0.start < $1.start }
+            return ids
+        }
+        var made: [EKEvent] = []
+        do {
+            for d in drafts {
+                guard let cal = d.calendarId.flatMap({ id in writableCalendars.first { $0.calendarIdentifier == id } }) ?? calendarFor(tags: []) else { continue }
+                let e = EKEvent(eventStore: ek)
+                e.title = d.title
+                e.startDate = d.start
+                e.endDate = d.end
+                e.notes = d.notes
+                e.location = d.location
+                e.calendar = cal
+                try ek.save(e, span: .thisEvent, commit: false)
+                made.append(e)
+            }
+            try ek.commit()
+        } catch {
+            ek.reset()
+            toast = "Couldn't add it: \(error.localizedDescription)"
+            return []
+        }
+        reload()
+        return made.map { "\($0.eventIdentifier ?? $0.calendarItemIdentifier)@\(Int($0.startDate.timeIntervalSince1970))" }
+    }
+
+    private func remove(_ ids: [String]) {
+        if sample {
+            events.removeAll { ids.contains($0.id) }
+            return
+        }
+        for id in ids { if let x = ekEvents[id] { try? ek.remove(x, span: .thisEvent, commit: false) } }
+        try? ek.commit()
+        reload()
+    }
+
+    func duplicate(_ e: Event, to start: Date) {
+        let notes = GroupMarker.write(TaskMarker.read(e.rawNotes).map { TaskMarker.write(e.rawNotes, TaskTag(uid: $0.uid, auto: false)) } ?? e.rawNotes, nil)
+        let ids = create([Draft(title: e.title, start: start, end: start.addingTimeInterval(e.end.timeIntervalSince(e.start)), notes: notes.isEmpty ? nil : notes, location: e.location, calendarId: e.writable ? e.calendarId : nil)])
+        guard !ids.isEmpty else { return }
+        toastUndo = { [weak self] in self?.remove(ids) }
+        toast = "Copied \(e.title) to \(Fmt.dayTitle(start).lowercased()) \(Fmt.time.string(from: start))"
+    }
+
+    func setLength(_ t: TaskItem, _ minutes: Int?) {
+        guard let r = ekReminders[t.id] else {
+            if sample, let i = tasks.firstIndex(where: { $0.id == t.id }) { tasks[i].length = minutes }
+            return
+        }
+        let notes = LengthMarker.write(r.notes, minutes)
+        r.notes = notes.isEmpty ? nil : notes
+        do {
+            try ek.save(r, commit: true)
+            reload()
+        } catch {
+            toast = "Couldn't update it: \(error.localizedDescription)"
+        }
+    }
+
+    func slots(of t: TaskItem) -> [Event] {
+        events.filter { $0.task?.uid == t.uid && $0.end > now }.sorted { $0.start < $1.start }
+    }
+
+    func timebox(_ t: TaskItem, at start: Date) {
+        let end = start.addingTimeInterval(TimeInterval((t.length ?? 30) * 60))
+        let ids = create([Draft(title: t.title, start: start, end: end, notes: TaskMarker.write(nil, TaskTag(uid: t.uid, auto: false)), location: nil, calendarId: nil)])
+        guard !ids.isEmpty else { return }
+        toastUndo = { [weak self] in self?.remove(ids) }
+        toast = "\(t.title) planned for \(Fmt.dayTitle(start).lowercased()) \(Fmt.time.string(from: start))"
+    }
+
+    private func autoPlanIfNeeded() {
+        guard prefs.autoPlan, !sample else { return }
+        let today = Fmt.day.string(from: Date())
+        guard UserDefaults.standard.string(forKey: "lastPlanDay") != today else { return }
+        UserDefaults.standard.set(today, forKey: "lastPlanDay")
+        planTasks(quiet: true)
+    }
+
+    func planTasks(quiet: Bool = false) {
+        let cal = Calendar.current
+        let now = Date()
+        let day0 = cal.startOfDay(for: now)
+        func minute(_ d: Date) -> Int { Int((d.timeIntervalSince(day0) / 60).rounded()) }
+        func date(_ m: Int) -> Date { day0.addingTimeInterval(TimeInterval(m * 60)) }
+        let open = tasks.filter { $0.length != nil && !$0.uid.isEmpty }
+        let openIds = Set(open.map(\.uid))
+        let blocks = events.filter { $0.task != nil }
+        let replace = blocks.filter { $0.start > now && ($0.task!.auto || !openIds.contains($0.task!.uid)) }
+        let replaceIds = Set(replace.map(\.id))
+        let held = Set(blocks.filter { !replaceIds.contains($0.id) && $0.end > now }.map { $0.task!.uid })
+        let todo = open.filter { !held.contains($0.uid) }
+        let busy = visible.filter { !$0.allDay && !$0.declined && !$0.background && $0.end > now && !replaceIds.contains($0.id) && $0.end.timeIntervalSince($0.start) < 86400 }
+            .map { Span(minute($0.start), minute($0.end)) }
+        let specs = todo.map { t in
+            TaskSpec(id: t.uid, length: t.length!, deadline: t.due.map { t.hasTime ? minute($0) : minute(cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: $0))!) }, priority: t.priority)
+        }
+        let plan = TaskPlanner.plan(specs, busy: busy, from: minute(now) + 10, windows: TaskPlanner.windows(days: 14, dayStart: prefs.planStart, dayEnd: prefs.planEnd))
+        var kept: Set<String> = []
+        var drafts: [Draft] = []
+        for t in todo {
+            guard let span = plan.placed[t.uid] else { continue }
+            if let same = replace.first(where: { $0.task?.uid == t.uid && minute($0.start) == span.start && minute($0.end) == span.end }) {
+                kept.insert(same.id)
+                continue
+            }
+            drafts.append(Draft(title: t.title, start: date(span.start), end: date(span.end), notes: TaskMarker.write(nil, TaskTag(uid: t.uid, auto: true)), location: nil, calendarId: nil))
+        }
+        let dropped = replace.filter { !kept.contains($0.id) }
+        if dropped.isEmpty && drafts.isEmpty {
+            if !quiet { toast = open.isEmpty ? "Give a task a length to plan it" : "Your tasks are already planned" }
+            return
+        }
+        let restore = dropped.map(draft)
+        remove(dropped.map(\.id))
+        let ids = create(drafts)
+        let late = todo.filter { plan.late.contains($0.uid) }
+        toastUndo = { [weak self] in
+            self?.remove(ids)
+            self?.create(restore)
+        }
+        toast = (drafts.isEmpty ? "Cleared \(dropped.count) old slot\(dropped.count == 1 ? "" : "s")" : "Planned \(drafts.count) task\(drafts.count == 1 ? "" : "s")")
+            + (late.isEmpty ? "" : " · \(late.count == 1 ? "\(late[0].title) doesn't" : "\(late.count) don't") fit before the due date")
     }
 
     // MARK: Heads-up and focus
@@ -818,10 +983,11 @@ final class Store {
             ev(50, "Gym", at(3, 17, 30), at(3, 18, 30), .orange, "Health"),
         ]
         tasks = [
-            TaskItem(id: "t1", title: "Send the invoice", notes: nil, due: at(-1, 0), hasTime: false, listId: "l1", listTitle: "Work", color: .blue, priority: 1, recurring: false),
-            TaskItem(id: "t2", title: "Call the bank", notes: nil, due: at(0, hour + 5), hasTime: true, listId: "l2", listTitle: "Personal", color: .purple, priority: 0, recurring: false),
-            TaskItem(id: "t3", title: "Water the plants", notes: nil, due: at(1, 0), hasTime: false, listId: "l2", listTitle: "Personal", color: .purple, priority: 0, recurring: true),
-            TaskItem(id: "t4", title: "Book train to Lyon", notes: nil, due: nil, hasTime: false, listId: "l2", listTitle: "Personal", color: .purple, priority: 0, recurring: false),
+            TaskItem(id: "t1", title: "Send the invoice", notes: nil, due: at(-1, 0), hasTime: false, listId: "l1", listTitle: "Work", color: .blue, priority: 1, recurring: false, uid: "t1", length: 30),
+            TaskItem(id: "t2", title: "Call the bank", notes: nil, due: at(0, hour + 5), hasTime: true, listId: "l2", listTitle: "Personal", color: .purple, priority: 0, recurring: false, uid: "t2", length: 15),
+            TaskItem(id: "t3", title: "Water the plants", notes: nil, due: at(1, 0), hasTime: false, listId: "l2", listTitle: "Personal", color: .purple, priority: 0, recurring: true, uid: "t3"),
+            TaskItem(id: "t4", title: "Book train to Lyon", notes: nil, due: nil, hasTime: false, listId: "l2", listTitle: "Personal", color: .purple, priority: 0, recurring: false, uid: "t4", length: 45),
+            TaskItem(id: "t5", title: "Write the quarterly report", notes: nil, due: at(3, 0), hasTime: false, listId: "l1", listTitle: "Work", color: .blue, priority: 1, recurring: false, uid: "t5", length: 120),
         ]
         results = [
             PlanResult(title: "Admin block · today", text: "There's a quiet stretch after the dentist — 40 minutes fits before your energy drops.", proposals: [

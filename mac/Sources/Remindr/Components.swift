@@ -108,6 +108,13 @@ struct EventDetail: View {
             Divider()
             HStack {
                 Button("Open in Calendar") { store.openInCalendar(event) }
+                Menu("Duplicate") {
+                    let cal = Calendar.current
+                    Button("Same time") { store.duplicate(event, to: event.start); dismiss() }
+                    Button("Tomorrow") { store.duplicate(event, to: cal.date(byAdding: .day, value: 1, to: event.start)!); dismiss() }
+                    Button("Next week") { store.duplicate(event, to: cal.date(byAdding: .day, value: 7, to: event.start)!); dismiss() }
+                }
+                .fixedSize()
                 Spacer()
                 if event.writable {
                     Button(role: .destructive) { confirm = true } label: { Text(event.recurring ? "Delete…" : "Delete") }

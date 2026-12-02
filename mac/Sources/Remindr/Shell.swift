@@ -255,6 +255,7 @@ struct Sidebar: View {
     @Environment(Store.self) private var store
     @Environment(Nav.self) private var nav
     @State private var month: Date?
+    @AppStorage("sidebarList") private var list = "upcoming"
 
     var body: some View {
         let cal = Calendar.current
@@ -301,7 +302,15 @@ struct Sidebar: View {
                 .padding(.top, 10)
 
             Rectangle().fill(Theme.line).frame(height: 1).padding(.top, 10)
-            Upcoming()
+            Picker("", selection: $list) {
+                Text("Upcoming").tag("upcoming")
+                Text("Tasks").tag("tasks")
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            if list == "tasks" { SidebarTasks() } else { Upcoming() }
         }
         .onChange(of: nav.anchor) { month = nil }
     }
@@ -382,6 +391,58 @@ private func dots(_ events: [Event]) -> [Color] {
         if out.count == 4 { break }
     }
     return out
+}
+
+private struct SidebarTasks: View {
+    @Environment(Store.self) private var store
+
+    var body: some View {
+        let open = store.tasks.sorted { ($0.due ?? .distantFuture, $0.title) < ($1.due ?? .distantFuture, $1.title) }
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Drag a task onto the calendar").font(.system(size: 10.5)).foregroundStyle(.secondary)
+                    Spacer()
+                    Button { store.planTasks() } label: { Label("Plan", systemImage: "wand.and.stars") }
+                        .buttonStyle(.borderless)
+                        .font(.system(size: 11, weight: .semibold))
+                        .help("Give every task with a length a slot before its due date")
+                }
+                if open.isEmpty {
+                    Text("All clear").font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                ForEach(open) { t in
+                    SidebarTask(task: t)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+        }
+        .scrollIndicators(.never)
+    }
+}
+
+private struct SidebarTask: View {
+    @Environment(Store.self) private var store
+    let task: TaskItem
+
+    var body: some View {
+        let slot = store.slots(of: task).first
+        HStack(alignment: .top, spacing: 7) {
+            Circle().strokeBorder(task.color, lineWidth: 1.5).frame(width: 9, height: 9).padding(.top, 3)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(task.title).font(.system(size: 11.5, weight: .medium)).lineLimit(2)
+                let sub = [task.due.map { Fmt.dayTitle($0) }, slot.map { "planned \(Fmt.day.string(from: $0.start)) \(Fmt.time.string(from: $0.start))" }].compactMap { $0 }.joined(separator: " · ")
+                if !sub.isEmpty { Text(sub).font(.system(size: 9.5)).foregroundStyle(slot != nil ? Color.accentColor : .secondary).lineLimit(1) }
+            }
+            Spacer(minLength: 0)
+            LengthMenu(task: task, compact: true)
+        }
+        .padding(6)
+        .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .contentShape(Rectangle())
+        .draggable("task:\(task.id)") { TaskChip(task: task) }
+    }
 }
 
 private struct Upcoming: View {

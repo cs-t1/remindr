@@ -50,6 +50,15 @@ struct TasksView: View {
                         }
                         .frame(maxWidth: 640, alignment: .leading)
                     } else {
+                        HStack(spacing: 10) {
+                            Button { store.planTasks() } label: { Label("Plan my tasks", systemImage: "wand.and.stars") }
+                                .buttonStyle(.borderedProminent)
+                            Text("Tasks with a length get a slot before their due date, and move again each morning if they slip. Drag a slot to keep it where you put it.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: 640, alignment: .leading)
                         HStack {
                             TextField("New task", text: $newTitle)
                                 .textFieldStyle(.roundedBorder)
@@ -122,6 +131,47 @@ struct TasksView: View {
     }
 }
 
+struct LengthMenu: View {
+    @Environment(Store.self) private var store
+    let task: TaskItem
+    var compact = false
+
+    var body: some View {
+        Menu {
+            ForEach([15, 30, 45, 60, 90, 120], id: \.self) { m in
+                Button(Fmt.duration(TimeInterval(m * 60))) { store.setLength(task, m) }
+            }
+            if task.length != nil {
+                Divider()
+                Button("No length") { store.setLength(task, nil) }
+            }
+        } label: {
+            Label(task.length.map { Fmt.duration(TimeInterval($0 * 60)) } ?? (compact ? "" : "Length"), systemImage: "timer")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(task.length == nil ? Color.secondary : Color.primary)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("How long it takes. Tasks with a length get planned into your calendar.")
+    }
+}
+
+struct TaskChip: View {
+    let task: TaskItem
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Rectangle().fill(task.color).frame(width: 3)
+            Text(task.title).font(.system(size: 11, weight: .semibold)).lineLimit(1)
+            if let l = task.length { Text(Fmt.duration(TimeInterval(l * 60))).font(.system(size: 10)).foregroundStyle(.secondary) }
+        }
+        .padding(.trailing, 8)
+        .frame(height: 24)
+        .background(task.color.opacity(0.25), in: RoundedRectangle(cornerRadius: 4))
+    }
+}
+
 struct TaskRow: View {
     @Environment(Store.self) private var store
     let task: TaskItem
@@ -145,8 +195,14 @@ struct TaskRow: View {
                 Text(task.title).font(.body.weight(.medium)).lineLimit(2)
                 let sub = [task.due.map(label), task.recurring ? "Repeats" : nil, showList ? task.listTitle : nil].compactMap { $0 }.joined(separator: " · ")
                 if !sub.isEmpty { Text(sub).font(.subheadline).foregroundStyle(overdue ? .red : .secondary) }
+                if let slot = store.slots(of: task).first {
+                    Label("Planned \(Fmt.dayTitle(slot.start).lowercased()) \(Fmt.time.string(from: slot.start))", systemImage: slot.task?.auto == true ? "wand.and.stars" : "calendar")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Color.accentColor)
+                }
             }
             Spacer()
+            LengthMenu(task: task)
             Circle().fill(task.color).frame(width: 8, height: 8)
             Menu {
                 schedule
@@ -162,6 +218,7 @@ struct TaskRow: View {
         .padding(.horizontal, 12)
         .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .contextMenu { schedule }
+        .draggable("task:\(task.id)") { TaskChip(task: task) }
         .popover(isPresented: $picking) {
             VStack {
                 DatePicker("Due", selection: $picked).datePickerStyle(.graphical).labelsHidden()
