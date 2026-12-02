@@ -1,5 +1,17 @@
 package io.github.cst1.remindr.ui.agenda
 
+import io.github.cst1.remindr.domain.Span
+import io.github.cst1.remindr.domain.Slot
+import io.github.cst1.remindr.domain.Reflow
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.draw.shadow
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.border
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -94,10 +106,11 @@ fun DayGridPager(
     extras: AgendaExtras? = null,
     onFit: (GapSuggestion) -> Unit = {},
     onLegend: () -> Unit = {},
+    edit: GridEdit? = null,
 ) {
     val grid = rememberGrid(span)
     HorizontalPager(state = pager, modifier = modifier, beyondViewportPageCount = 1) { page ->
-        ThreeDay(days.drop(page).take(span), grid, onOpen = onOpen, onMore = onMore, extras = extras.takeIf { span == 1 }, onFit = onFit, onLegend = onLegend)
+        ThreeDay(days.drop(page).take(span), grid, onOpen = onOpen, onMore = onMore, extras = extras.takeIf { span == 1 }, onFit = onFit, onLegend = onLegend, edit = edit)
     }
 }
 
@@ -138,6 +151,7 @@ fun DayStrip(
     onOpen: (AgendaItem) -> Unit,
     onMore: (LocalDate) -> Unit,
     modifier: Modifier = Modifier,
+    edit: GridEdit? = null,
 ) {
     val grid = rememberGrid(3)
     val today = LocalDate.now()
@@ -222,7 +236,7 @@ fun DayStrip(
                         HorizontalDivider(Modifier.padding(top = 6.dp))
                         Box(Modifier.fillMaxSize().clipToBounds()) {
                             Box(Modifier.fillMaxWidth().wrapContentHeight(Alignment.Top, unbounded = true).offset { IntOffset(0, -grid.offset().roundToInt()) }) {
-                                DayColumn(day, grid.hourHeight, isToday = isToday, now = now, onOpen = onOpen, onMore = onMore, modifier = Modifier.fillMaxWidth())
+                                DayColumn(day, grid.hourHeight, isToday = isToday, now = now, onOpen = onOpen, onMore = onMore, modifier = Modifier.fillMaxWidth(), edit = edit)
                             }
                         }
                     }
@@ -251,6 +265,7 @@ private fun ThreeDay(
     extras: AgendaExtras?,
     onFit: (GapSuggestion) -> Unit,
     onLegend: () -> Unit,
+    edit: GridEdit? = null,
 ) {
     val today = LocalDate.now()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -267,28 +282,6 @@ private fun ThreeDay(
     val hourHeight = grid.hourHeight
     val gutter = 40.dp
     Column(Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
-        if (extras != null) {
-            val day = window.firstOrNull()
-            val busyMinutes = day?.items.orEmpty().filterIsInstance<AgendaItem.Event>().filter { !it.allDay && !it.event.declined }
-                .sumOf { java.time.Duration.between(it.start, it.end).toMinutes() }
-            Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    if (busyMinutes == 0L) "Free day" else "${day?.load?.label} day · ${io.github.cst1.remindr.ui.today.hm(busyMinutes)} booked",
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (day?.date == today) extras.energy?.let { e ->
-                    val tint = energyTint(e)
-                    Text(
-                        "${e.emoji} ${e.label} energy",
-                        modifier = Modifier.clip(CircleShape).background(tint.container).clickable { onLegend() }.padding(horizontal = 10.dp, vertical = 3.dp),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = tint.content,
-                    )
-                }
-            }
-        }
         val allDay = window.map { d -> d.items.filter { it.allDay || (it is AgendaItem.Reminder && it.start == null) } }
         if (allDay.any { it.isNotEmpty() }) {
             Row(Modifier.fillMaxWidth().padding(start = gutter + if (extras != null) 8.dp else 0.dp)) {
@@ -353,7 +346,7 @@ private fun ThreeDay(
                     }
                     DayColumn(
                         day, hourHeight, isToday = day.date == today, now = now, onOpen = onOpen, onMore = onMore, modifier = Modifier.weight(1f),
-                        rich = extras != null, suggestions = suggestions, onFit = onFit,
+                        rich = extras != null, suggestions = suggestions, onFit = onFit, edit = edit,
                     )
                 }
             }
@@ -451,21 +444,132 @@ private fun DayColumn(
     rich: Boolean = false,
     suggestions: List<GapSuggestion> = emptyList(),
     onFit: (GapSuggestion) -> Unit = {},
+    edit: GridEdit? = null,
 ) {
     val outline = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
     val placed = remember(day) { layout(day) }
-    BoxWithConstraints(modifier.height(hourHeight * (LAST_HOUR - FIRST_HOUR)).padding(horizontal = 1.dp)) {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val hourPx = with(density) { hourHeight.toPx() }
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val slots = remember(placed) {
+        placed.mapIndexedNotNull { i, p ->
+            val e = p.item as? AgendaItem.Event ?: return@mapIndexedNotNull null
+            if (p.short || e.allDay || e.event.declined) return@mapIndexedNotNull null
+            Slot(i.toLong(), Span(p.startMin, p.endMin), fixedReason(e, day.date) == null)
+        }
+    }
+    var selected by remember(day) { mutableStateOf<Long?>(null) }
+    var drag by remember(day) { mutableStateOf<Drag?>(null) }
+    var held by remember(day) { mutableStateOf<Map<Long, Span>?>(null) }
+    fun target(d: Drag): Span {
+        val o = slots.first { it.id == d.id }.span
+        val delta = Reflow.snap(d.dy / hourPx * 60.0)
+        return when (d.mode) {
+            DragMode.MOVE -> Span(o.start + delta, o.end + delta)
+            DragMode.TOP -> Span(minOf(o.start + delta, o.end - Reflow.MIN_LENGTH), o.end)
+            DragMode.BOTTOM -> Span(o.start, maxOf(o.end + delta, o.start + Reflow.MIN_LENGTH))
+        }
+    }
+    val preview = drag?.let { d -> target(d).let { t -> t to Reflow.apply(slots, d.id, t) } }
+    LaunchedEffect(preview?.first) { if (preview != null) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove) }
+    val positions: Map<Long, Span> = when {
+        preview == null -> held.orEmpty()
+        preview.second.ok -> preview.second.placed
+        else -> mapOf(drag!!.id to preview.first)
+    }
+    fun commit() {
+        val d = drag ?: return
+        drag = null
+        val t = target(d)
+        val r = Reflow.apply(slots, d.id, t)
+        if (!r.ok) {
+            edit?.onRefuse?.invoke(refusal(r.blocker!!, d.id, t, slots, placed, day.date))
+            return
+        }
+        val changed = r.placed.filter { (id, span) -> slots.first { it.id == id }.span != span }
+        if (changed.isEmpty()) return
+        held = r.placed
+        edit?.onReflow?.invoke(
+            changed.map { (id, span) ->
+                Moved(placed[id.toInt()].item as AgendaItem.Event, day.date.atStartOfDay().plusMinutes(span.start.toLong()), day.date.atStartOfDay().plusMinutes(span.end.toLong()))
+            },
+        )
+    }
+    BoxWithConstraints(
+        modifier.height(hourHeight * (LAST_HOUR - FIRST_HOUR)).padding(horizontal = 1.dp)
+            .pointerInput(day) { detectTapGestures { selected = null } },
+    ) {
         (1 until LAST_HOUR - FIRST_HOUR).forEach { h ->
             Box(Modifier.offset(y = hourHeight * h).fillMaxWidth().height(1.dp).background(outline))
         }
         val colWidth = maxWidth
-        placed.filter { !it.short }.forEach { p ->
-            val top = hourHeight * (p.startMin / 60f)
-            val height = hourHeight * ((p.endMin - p.startMin) / 60f)
-            val width = colWidth / p.lanes
-            val (bg, fg) = when (val it = p.item) {
+        placed.forEachIndexed { index, p ->
+            if (p.short) return@forEachIndexed
+            key(index) {
+            val id = index.toLong()
+            val slot = slots.firstOrNull { it.id == id }
+            val span = positions[id] ?: Span(p.startMin, p.endMin)
+            val active = drag?.id == id
+            val invalid = active && preview?.second?.ok == false
+            val top by androidx.compose.animation.core.animateDpAsState(hourHeight * (span.start / 60f), label = "top")
+            val height by androidx.compose.animation.core.animateDpAsState(hourHeight * (span.length / 60f), label = "height")
+            val focus = active || selected == id
+            val lanes = if (focus) 1 else p.lanes
+            val lane = if (focus) 0 else p.lane
+            val width = colWidth / lanes
+            val (bg0, fg0) = when (val it = p.item) {
                 is AgendaItem.Event -> calendarTint(it.event.color).let { t -> t.container to t.content }
                 is AgendaItem.Reminder -> energyTint(it.energy).let { t -> t.container to t.content }
+            }
+            val bg = if (invalid) MaterialTheme.colorScheme.errorContainer else bg0
+            val fg = if (invalid) MaterialTheme.colorScheme.onErrorContainer else fg0
+            val lifted = if (focus) Modifier.zIndex(2f).shadow(8.dp, RoundedCornerShape(14.dp)) else Modifier
+            val editable = edit != null && slot != null
+            val gestures = when {
+                !editable -> Modifier
+                !slot!!.movable -> Modifier.pointerInput(day, id) {
+                    detectTapGestures(
+                        onTap = { onOpen(p.item) },
+                        onLongPress = { edit!!.onRefuse("${p.item.title} ${fixedReason(p.item as AgendaItem.Event, day.date)}, so it stays put.") },
+                    )
+                }
+                else -> Modifier.pointerInput(day, id, "hold") {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = {
+                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                            selected = id
+                            drag = Drag(id, DragMode.MOVE, 0f)
+                        },
+                        onDrag = { change, amount -> change.consume(); drag = drag?.let { it.copy(dy = it.dy + amount.y) } },
+                        onDragEnd = { commit() },
+                        onDragCancel = { drag = null },
+                    )
+                }
+            }
+            val tap = when {
+                !editable -> Modifier.clickable { onOpen(p.item) }
+                slot!!.movable -> Modifier.clickable { if (selected == id) selected = null else onOpen(p.item) }
+                else -> Modifier
+            }
+            val label = if (focus) "${day.date.atStartOfDay().plusMinutes(span.start.toLong()).format(timeFormat)} – ${day.date.atStartOfDay().plusMinutes(span.end.toLong()).format(timeFormat)}" else null
+            if (selected == id && drag?.mode != DragMode.MOVE) {
+                listOf(DragMode.TOP, DragMode.BOTTOM).forEach { mode ->
+                    val y = if (mode == DragMode.TOP) top - 12.dp else top + maxOf(height, 24.dp) - 12.dp
+                    Box(
+                        Modifier.offset(x = colWidth / 2 - 28.dp, y = y).width(56.dp).height(24.dp).zIndex(3f)
+                            .pointerInput(day, id, mode) {
+                                detectVerticalDragGestures(
+                                    onDragStart = { drag = Drag(id, mode, 0f) },
+                                    onVerticalDrag = { change, amount -> change.consume(); drag = drag?.let { it.copy(dy = it.dy + amount) } },
+                                    onDragEnd = { commit() },
+                                    onDragCancel = { drag = null },
+                                )
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(Modifier.width(36.dp).height(8.dp).clip(CircleShape).background(fg0).border(2.dp, bg0, CircleShape))
+                    }
+                }
             }
             if (rich) {
                 val event = p.item as? AgendaItem.Event
@@ -473,8 +577,10 @@ private fun DayColumn(
                 val shown = maxOf(height, 24.dp)
                 val tall = shown >= 44.dp
                 Row(
-                    Modifier.offset(x = width * p.lane, y = top).width(width).height(shown).padding(horizontal = 2.dp, vertical = 1.dp)
-                        .clip(RoundedCornerShape(14.dp)).background(bg.copy(alpha = if (declined) 0.45f else 1f)).clickable { onOpen(p.item) }
+                    Modifier.offset(x = width * lane, y = top).width(width).height(shown).padding(horizontal = 2.dp, vertical = 1.dp)
+                        .then(lifted)
+                        .clip(RoundedCornerShape(14.dp)).background(bg.copy(alpha = if (declined) 0.45f else 1f))
+                        .then(tap).then(gestures)
                         .padding(horizontal = 10.dp, vertical = if (tall) 7.dp else 0.dp),
                     verticalAlignment = if (tall) Alignment.Top else Alignment.CenterVertically,
                 ) {
@@ -485,8 +591,8 @@ private fun DayColumn(
                             maxLines = if (height > hourHeight * 1.5f) 2 else 1, overflow = TextOverflow.Ellipsis,
                             textDecoration = if (declined) androidx.compose.ui.text.style.TextDecoration.LineThrough else null,
                         )
-                        if (tall) {
-                            val time = p.item.start?.format(timeFormat).orEmpty() + (event?.let { " – ${it.end.format(timeFormat)}" } ?: "")
+                        if (tall || label != null) {
+                            val time = label ?: (p.item.start?.format(timeFormat).orEmpty() + (event?.let { " – ${it.end.format(timeFormat)}" } ?: ""))
                             Text(
                                 listOfNotNull(time, event?.event?.location).joinToString(" · "),
                                 color = fg.copy(alpha = 0.8f), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -494,7 +600,7 @@ private fun DayColumn(
                         }
                     }
                     val meet = event?.meet
-                    if (meet != null && !declined && p.lanes == 1 && event.end.isAfter(LocalDateTime.now())) {
+                    if (meet != null && !declined && lanes == 1 && label == null && event.end.isAfter(LocalDateTime.now())) {
                         val context = androidx.compose.ui.platform.LocalContext.current
                         Text(
                             "Join",
@@ -503,20 +609,26 @@ private fun DayColumn(
                         )
                     }
                 }
-                return@forEach
-            }
+            } else {
             Column(
-                Modifier.offset(x = width * p.lane, y = top).width(width).height(height).padding(1.dp)
-                    .clip(RoundedCornerShape(8.dp)).background(bg).clickable { onOpen(p.item) }.padding(horizontal = 4.dp, vertical = 2.dp),
+                Modifier.offset(x = width * lane, y = top).width(width).height(height).padding(1.dp)
+                    .then(lifted)
+                    .clip(RoundedCornerShape(8.dp)).background(bg)
+                    .then(tap).then(gestures)
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
             ) {
                 Text(
                     (if (p.item is AgendaItem.Reminder) "○ " else "") + p.item.title,
                     color = fg, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
                     maxLines = if (height > hourHeight) 3 else 1, overflow = TextOverflow.Ellipsis,
                 )
-                if (height >= hourHeight * 0.75f) {
+                if (label != null) {
+                    Text(label, color = fg, style = MaterialTheme.typography.labelSmall, maxLines = 2)
+                } else if (height >= hourHeight * 0.75f) {
                     p.item.start?.let { Text(it.format(timeFormat), color = fg, style = MaterialTheme.typography.labelSmall, maxLines = 1) }
                 }
+            }
+            }
             }
         }
         val clusters = mutableListOf<MutableList<Placed>>()
@@ -586,5 +698,32 @@ private fun DayColumn(
             Box(Modifier.offset(y = y - 1.dp).fillMaxWidth().height(2.dp).background(MaterialTheme.colorScheme.error))
             Box(Modifier.offset(x = (-4).dp, y = y - 4.dp).width(8.dp).height(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.error))
         }
+    }
+}
+
+class GridEdit(val onReflow: (List<Moved>) -> Unit, val onRefuse: (String) -> Unit)
+
+data class Moved(val event: AgendaItem.Event, val start: LocalDateTime, val end: LocalDateTime)
+
+private enum class DragMode { MOVE, TOP, BOTTOM }
+
+private data class Drag(val id: Long, val mode: DragMode, val dy: Float)
+
+private fun fixedReason(e: AgendaItem.Event, day: LocalDate): String? = when {
+    e.event.recurring -> "repeats"
+    e.event.invited -> "is an invitation"
+    e.event.guests || e.meet != null -> "is a call or meeting with other people"
+    !e.event.writable -> "is in a read-only calendar"
+    e.allDay || e.start.toLocalDate() != day || e.end.isAfter(day.plusDays(1).atStartOfDay()) -> "spans more than this day"
+    else -> null
+}
+
+private fun refusal(blocker: Long, held: Long, target: Span, slots: List<Slot>, placed: List<Placed>, day: LocalDate): String {
+    val title = placed[blocker.toInt()].item.title
+    return when {
+        blocker == held && (target.start < 0 || target.end > Reflow.DAY) -> "That would leave the day"
+        blocker == held -> "Too short: 15 minutes at least"
+        slots.first { it.id == blocker }.movable -> "No room: $title would be pushed out of the day"
+        else -> "$title ${fixedReason(placed[blocker.toInt()].item as AgendaItem.Event, day)}, so nothing can go on top of it"
     }
 }

@@ -55,6 +55,7 @@ data class CalendarEvent(
     val selfStatus: Int = CalendarContract.Attendees.ATTENDEE_STATUS_NONE,
     val organizer: String? = null,
     val owner: String? = null,
+    val guests: Boolean = false,
 ) {
     val movable: Boolean get() = writable && !recurring && !allDay
     val invited: Boolean
@@ -173,7 +174,32 @@ class CalendarRepository(private val context: Context) {
             }
         } ?: emptyList()
         val props = energyProperties(events.map { it.eventId }.distinct())
-        events.map { e -> props[e.eventId]?.let { e.copy(energy = it) } ?: e }
+        val withGuests = eventsWithGuests(events)
+        events.map { e -> (props[e.eventId]?.let { e.copy(energy = it) } ?: e).let { if (it.eventId in withGuests) it.copy(guests = true) else it } }
+    }
+
+    private fun eventsWithGuests(events: List<CalendarEvent>): Set<Long> {
+        val ids = events.filter { !it.allDay }.map { it.eventId }.distinct()
+        if (ids.isEmpty()) return emptySet()
+        val owners = events.associate { it.eventId to it.owner.orEmpty().lowercase() }
+        val out = HashSet<Long>()
+        ids.chunked(400).forEach { chunk ->
+            runCatching {
+                resolver.query(
+                    CalendarContract.Attendees.CONTENT_URI,
+                    arrayOf(CalendarContract.Attendees.EVENT_ID, CalendarContract.Attendees.ATTENDEE_EMAIL),
+                    "${CalendarContract.Attendees.EVENT_ID} IN (${chunk.joinToString(",")})",
+                    null, null,
+                )?.use { c ->
+                    while (c.moveToNext()) {
+                        val id = c.getLong(0)
+                        val email = c.getString(1).orEmpty().lowercase()
+                        if (email.isNotBlank() && email != owners[id]) out += id
+                    }
+                }
+            }
+        }
+        return out
     }
 
     private fun energyProperties(ids: List<Long>): Map<Long, Energy> {

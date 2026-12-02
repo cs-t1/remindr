@@ -272,9 +272,9 @@ private fun Root(shared: String?, startTab: String?, request: Pair<String, Long>
 
 @Composable
 private fun FloatingNav(selected: String, onSelect: (String) -> Unit, modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 10.dp), contentAlignment = Alignment.Center) {
+    Box(modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 6.dp), contentAlignment = Alignment.Center) {
         Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerLowest, shadowElevation = 8.dp) {
-            Row(Modifier.padding(6.dp).height(52.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(Modifier.padding(4.dp).height(46.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 Tab.entries.forEach { t ->
                     val on = t.route == selected
                     val fill by animateColorAsState(if (on) MaterialTheme.colorScheme.primary else Color.Transparent, label = "navFill")

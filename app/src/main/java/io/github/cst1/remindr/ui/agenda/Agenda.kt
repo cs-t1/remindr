@@ -135,6 +135,28 @@ class AgendaViewModel(private val c: AppContainer) : ViewModel() {
         }
     }
 
+    fun reflow(moves: List<Moved>) {
+        if (moves.isEmpty()) return
+        viewModelScope.launch {
+            val before = moves.map { Triple(it.event.event.eventId, it.event.start, it.event.end) }
+            moves.forEach { c.calendar.move(it.event.event.eventId, it.start, it.end) }
+            c.nextUp.refresh()
+            c.refreshWidgets()
+            refresh()
+            val main = moves.first()
+            val fmt = io.github.cst1.remindr.ui.common.timeFormat
+            val resized = java.time.Duration.between(main.start, main.end) != java.time.Duration.between(main.event.start, main.event.end)
+            val text = (if (resized) "${main.event.title} now ${main.start.format(fmt)}–${main.end.format(fmt)}" else "${main.event.title} moved to ${main.start.format(fmt)}") +
+                if (moves.size > 1) " · ${moves.size - 1} more shifted" else ""
+            undoable.tryEmit(text to {
+                before.forEach { (id, start, end) -> c.calendar.move(id, start, end) }
+                c.nextUp.refresh()
+                c.refreshWidgets()
+                refresh()
+            })
+        }
+    }
+
     fun toggle(item: AgendaItem.Reminder) {
         viewModelScope.launch { c.actions.completeReminder(item.reminder.id) }
     }
@@ -177,6 +199,7 @@ fun AgendaList(vm: AgendaViewModel, modifier: Modifier = Modifier, onOpen: (Agen
     var selected by remember { mutableStateOf(LocalDate.now()) }
     var mode by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(if (header) MODE_DAY else MODE_LIST) }
     val strip = rememberLazyListState()
+    val edit = remember(vm) { GridEdit(onReflow = vm::reflow, onRefuse = { vm.messages.tryEmit(it) }) }
     val dayPager = androidx.compose.foundation.pager.rememberPagerState { days.size.coerceAtLeast(1) }
     val stripFirst by remember { androidx.compose.runtime.derivedStateOf { strip.firstVisibleItemIndex } }
     LaunchedEffect(stripFirst, mode) {
@@ -222,16 +245,26 @@ fun AgendaList(vm: AgendaViewModel, modifier: Modifier = Modifier, onOpen: (Agen
     }
 
     Column(modifier) {
-        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = if (header) 12.dp else 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = if (header) 6.dp else 2.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (header && !LocalDense.current.dense) {
-                Text(
-                    selected.format(DateTimeFormatter.ofPattern(if (mode == MODE_DAY) "EEE d MMM" else "MMM yyyy")),
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                )
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        selected.format(DateTimeFormatter.ofPattern(if (mode == MODE_DAY) "EEE d MMM" else "MMM yyyy")),
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                    if (mode == MODE_DAY) days.firstOrNull { it.date == selected }?.let { d ->
+                        val busy = d.items.filterIsInstance<AgendaItem.Event>().filter { !it.allDay && !it.event.declined }
+                            .sumOf { java.time.Duration.between(it.start, it.end).toMinutes() }
+                        Text(
+                            if (busy == 0L) "Free day" else "${d.load.label} · ${io.github.cst1.remindr.ui.today.hm(busy)} booked",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                }
             } else {
                 Spacer(Modifier.weight(1f))
             }
@@ -256,23 +289,23 @@ fun AgendaList(vm: AgendaViewModel, modifier: Modifier = Modifier, onOpen: (Agen
                 }
             }
         }
-        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             itemsIndexed(days.take(21), key = { _, d -> d.date.toString() }) { _, d ->
                 DayPill(d, selected = if (mode == MODE_THREE) d.date >= selected && d.date < selected.plusDays(3) else d.date == selected) { jumpTo(d.date) }
             }
         }
         if (mode == MODE_THREE) {
-            DayStrip(days, strip, onOpen = onOpen, onMore = { d ->
+            DayStrip(days, strip, edit = edit, onOpen = onOpen, onMore = { d ->
                 mode = MODE_LIST
                 pendingJump = d
-            }, modifier = Modifier.fillMaxSize().padding(top = 8.dp))
+            }, modifier = Modifier.fillMaxSize().padding(top = 4.dp))
             return@Column
         }
         if (mode == MODE_DAY) {
-            DayGridPager(days, dayPager, span = 1, onOpen = onOpen, onMore = { d ->
+            DayGridPager(days, dayPager, span = 1, edit = edit, onOpen = onOpen, onMore = { d ->
                 mode = MODE_LIST
                 pendingJump = d
-            }, modifier = Modifier.fillMaxSize().padding(top = 8.dp), extras = extras, onFit = vm::fit, onLegend = {
+            }, modifier = Modifier.fillMaxSize().padding(top = 4.dp), extras = extras, onFit = vm::fit, onLegend = {
                 vm.messages.tryEmit("Side bar: your usual energy by hour. Amber high, blue medium, grey low.")
             })
             return@Column
@@ -340,7 +373,7 @@ private fun DayPill(day: AgendaDay, selected: Boolean, onClick: () -> Unit) {
         color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLowest,
         contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
     ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.padding(horizontal = 11.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(day.date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()), style = MaterialTheme.typography.labelSmall)
             Text(day.date.dayOfMonth.toString(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             val load = day.load
@@ -352,7 +385,7 @@ private fun DayPill(day: AgendaDay, selected: Boolean, onClick: () -> Unit) {
             }
             val off = (if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface).copy(alpha = 0.22f)
             Row(
-                Modifier.padding(top = 3.dp).semantics { contentDescription = "${load.label} day" },
+                Modifier.padding(top = 1.dp).semantics { contentDescription = "${load.label} day" },
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
