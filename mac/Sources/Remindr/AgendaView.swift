@@ -265,7 +265,7 @@ private struct WeekGrid: View {
         let from = cal.startOfDay(for: held.start)
         let to = cal.date(byAdding: .day, value: drag.days, to: from)!
         var p = DragPreview(from: from, to: to)
-        let movable = { (e: Event) in !DayColumn.behind(e) && !DayColumn.isShort(e) }
+        let movable = { (e: Event) in !e.declined && !DayColumn.behind(e) && !DayColumn.isShort(e) }
         let source = timed(events, on: from).filter(movable)
         let own = held.group.map { g in source.filter { $0.group?.id == g.id } } ?? [held]
         p.own = Set(own.map(\.id))
