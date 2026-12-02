@@ -543,6 +543,8 @@ struct NextCard: View {
 struct MonthGrid: View {
     @Environment(Store.self) private var store
     @Environment(Nav.self) private var nav
+    @State private var swipe: CGFloat = 0
+    @State private var swiped = false
 
     var body: some View {
         let cal = Calendar.current
@@ -577,7 +579,14 @@ struct MonthGrid: View {
                         Rectangle().fill(Theme.line).frame(height: 1)
                     }
                 }
-                .background(SwipeCatcher(step: geo.size.width / 3) { n in withAnimation(.snappy(duration: 0.25)) { nav.scroll(n) } })
+                .background(SwipeCatcher(onDelta: { dx in
+                    guard !swiped else { return }
+                    swipe += dx
+                    if abs(swipe) > geo.size.width / 4 {
+                        swiped = true
+                        withAnimation(.snappy(duration: 0.25)) { nav.scroll(swipe > 0 ? -1 : 1) }
+                    }
+                }, onEnd: { swipe = 0; swiped = false }))
             }
         }
     }
@@ -639,26 +648,28 @@ private struct MonthCell: View {
 }
 
 struct SwipeCatcher: NSViewRepresentable {
-    var step: CGFloat
-    var onStep: (Int) -> Void
+    var onDelta: (CGFloat) -> Void
+    var onEnd: () -> Void
 
     func makeNSView(context: Context) -> Catcher {
         let v = Catcher()
-        v.step = step
-        v.onStep = onStep
+        v.onDelta = onDelta
+        v.onEnd = onEnd
         return v
     }
 
     func updateNSView(_ v: Catcher, context: Context) {
-        v.step = step
-        v.onStep = onStep
+        v.onDelta = onDelta
+        v.onEnd = onEnd
     }
 
     final class Catcher: NSView {
-        var step: CGFloat = 100
-        var onStep: (Int) -> Void = { _ in }
+        var onDelta: (CGFloat) -> Void = { _ in }
+        var onEnd: () -> Void = {}
         private var monitor: Any?
-        private var pending: CGFloat = 0
+        private enum Lock { case none, horizontal, vertical }
+        private var lock = Lock.none
+        private var settle: DispatchWorkItem?
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -667,20 +678,47 @@ struct SwipeCatcher: NSViewRepresentable {
             monitor = nil
             guard window != nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] e in
-                guard let self, e.window === self.window, self.bounds.contains(self.convert(e.locationInWindow, from: nil)) else { return e }
-                if e.phase == .began { self.pending = 0 }
-                guard abs(e.scrollingDeltaX) > abs(e.scrollingDeltaY) * 1.2 || (self.pending != 0 && e.scrollingDeltaY == 0) else { return e }
-                let dx = e.hasPreciseScrollingDeltas ? e.scrollingDeltaX : e.scrollingDeltaX * 20
-                self.pending += dx
-                let threshold = max(40, self.step * 0.6)
-                while abs(self.pending) >= threshold {
-                    let n = self.pending > 0 ? -1 : 1
-                    self.pending += CGFloat(n) * threshold
-                    self.onStep(n)
-                }
-                if e.phase == .ended || e.phase == .cancelled || e.momentumPhase == .ended { self.pending = 0 }
-                return nil
+                guard let self else { return e }
+                return self.handle(e) ? nil : e
             }
+        }
+
+        private func handle(_ e: NSEvent) -> Bool {
+            let precise = e.hasPreciseScrollingDeltas
+            let starting = e.phase == .began || e.phase == .mayBegin || (!precise && lock == .none)
+            if starting {
+                guard e.window === window, bounds.contains(convert(e.locationInWindow, from: nil)) else { return false }
+                if e.phase == .mayBegin { return false }
+            }
+            if lock == .none {
+                guard e.window === window, bounds.contains(convert(e.locationInWindow, from: nil)) else { return false }
+                if e.scrollingDeltaX == 0 && e.scrollingDeltaY == 0 { return false }
+                lock = abs(e.scrollingDeltaX) > abs(e.scrollingDeltaY) ? .horizontal : .vertical
+            }
+            let ended = e.momentumPhase == .ended || e.momentumPhase == .cancelled
+            if lock == .vertical {
+                if e.phase == .ended || e.phase == .cancelled || ended || !precise { lock = .none }
+                return false
+            }
+            settle?.cancel()
+            if e.momentumPhase == .began || e.momentumPhase == .changed || e.phase == .changed || e.phase == .began || !precise {
+                onDelta(precise ? e.scrollingDeltaX : e.scrollingDeltaX * 12)
+            }
+            if ended {
+                finish()
+            } else if e.phase == .ended || e.phase == .cancelled || !precise {
+                let work = DispatchWorkItem { [weak self] in self?.finish() }
+                settle = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + (precise ? 0.08 : 0.2), execute: work)
+            }
+            return true
+        }
+
+        private func finish() {
+            settle?.cancel()
+            settle = nil
+            lock = .none
+            onEnd()
         }
 
         deinit {

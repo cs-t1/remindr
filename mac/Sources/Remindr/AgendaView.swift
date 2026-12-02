@@ -17,7 +17,7 @@ struct AgendaView: View {
                 let start = nav.gridStart
                 let count = nav.mode == .day ? 1 : 7
                 let end = cal.date(byAdding: .day, value: count, to: start)!
-                WeekGrid(start: start, count: count, hourHeight: $hourHeight, drag: drag, onStep: { n in withAnimation(.snappy(duration: 0.22)) { nav.scroll(n) } })
+                WeekGrid(start: start, count: count, hourHeight: $hourHeight, drag: drag, onStep: { nav.scroll($0) })
                     .overlay(alignment: .topTrailing) {
                         if store.now >= start && store.now < end { NextCard().padding(.top, 6).padding(.trailing, 10) }
                     }
@@ -87,23 +87,74 @@ private struct WeekGrid: View {
     @State var drag: WeekDrag?
     var onStep: (Int) -> Void = { _ in }
     @State private var pinchBase: Double?
+    @State private var scrollX: CGFloat = 0
     private let gutter: CGFloat = 44
+    private let buffer = 1
 
     var body: some View {
+        GeometryReader { outer in
+            grid(colW: max(1, (outer.size.width - gutter * 2) / CGFloat(count)))
+        }
+    }
+
+    private func strip<Cell: View>(_ colW: CGFloat, _ days: [Date], @ViewBuilder _ cell: @escaping (Int, Date) -> Cell) -> some View {
+        HStack(alignment: .top, spacing: 0) {
+            ForEach(Array(days.enumerated()), id: \.element) { i, d in
+                cell(i, d).frame(width: colW)
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .offset(x: scrollX - CGFloat(buffer) * colW)
+        .frame(width: colW * CGFloat(count), alignment: .leading)
+        .clipped()
+    }
+
+    private func scroll(_ dx: CGFloat, _ colW: CGFloat) {
+        guard drag == nil else { return }
+        var x = scrollX + dx
+        var steps = 0
+        while x > colW { x -= colW; steps -= 1 }
+        while x < -colW { x += colW; steps += 1 }
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) {
+            scrollX = x
+            if steps != 0 { onStep(steps) }
+        }
+    }
+
+    private func settle(_ colW: CGFloat) {
+        let target: CGFloat = scrollX > colW / 2 ? colW : scrollX < -colW / 2 ? -colW : 0
+        withAnimation(.snappy(duration: 0.28)) {
+            scrollX = target
+        } completion: {
+            guard target != 0, scrollX == target else { return }
+            var t = Transaction()
+            t.disablesAnimations = true
+            withTransaction(t) {
+                scrollX = 0
+                onStep(target > 0 ? -1 : 1)
+            }
+        }
+    }
+
+    @ViewBuilder private func grid(colW: CGFloat) -> some View {
         let cal = Calendar.current
-        let days = (0..<count).map { cal.date(byAdding: .day, value: $0, to: start)! }
+        let all = (-buffer..<count + buffer).map { cal.date(byAdding: .day, value: $0, to: start)! }
+        let days = Array(all[buffer..<buffer + count])
         let events = store.visible
         let now = store.now
-        let todayIndex = days.firstIndex { cal.isDateInToday($0) }
+        let todayIndex = all.firstIndex { cal.isDateInToday($0) }
+        let todayShown = days.contains { cal.isDateInToday($0) }
         let nowY = now.timeIntervalSince(cal.startOfDay(for: now)) / 3600 * hourHeight
         let preview = drag.flatMap { plan($0, days: days, events: events) }
-        let allDays = days.map { d in events.filter { $0.occurs(on: d) && ($0.allDay || $0.covers(d)) } }
+        let allDays = all.map { d in events.filter { $0.occurs(on: d) && ($0.allDay || $0.covers(d)) } }
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 Spacer().frame(width: gutter)
-                ForEach(days, id: \.self) { d in
+                strip(colW, all) { _, d in
                     DayHeader(day: d, wide: count == 1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                         .overlay(alignment: .leading) { Rectangle().fill(Theme.line).frame(width: 1) }
                 }
                 Spacer().frame(width: gutter)
@@ -117,15 +168,16 @@ private struct WeekGrid: View {
                         .frame(width: gutter - 6, alignment: .trailing)
                         .padding(.trailing, 6)
                         .padding(.top, 5)
-                    ForEach(Array(days.enumerated()), id: \.element) { i, _ in
+                    strip(colW, all) { i, _ in
                         VStack(spacing: 2) {
                             ForEach(allDays[i].prefix(3)) { AllDayBanner(event: $0) }
                             if allDays[i].count > 3 {
                                 Text("+\(allDays[i].count - 3) more").font(.system(size: 9.5)).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 6)
                             }
+                            Spacer(minLength: 0)
                         }
                         .padding(3)
-                        .frame(maxWidth: .infinity, alignment: .top)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                         .overlay(alignment: .leading) { Rectangle().fill(Theme.line).frame(width: 1) }
                     }
                     Spacer().frame(width: gutter)
@@ -138,14 +190,14 @@ private struct WeekGrid: View {
                     ZStack(alignment: .topLeading) {
                         HStack(spacing: 0) {
                             Spacer().frame(width: gutter)
-                            ForEach(days, id: \.self) { d in
-                                (cal.isDateInToday(d) ? Theme.today : Color.clear).frame(maxWidth: .infinity)
+                            strip(colW, all) { _, d in
+                                (cal.isDateInToday(d) ? Theme.today : Color.clear).frame(height: hourHeight * 24)
                             }
                             Spacer().frame(width: gutter)
                         }
                         VStack(spacing: 0) {
                             ForEach(0..<24, id: \.self) { h in
-                                let hidden = h == 0 || (todayIndex != nil && abs(nowY - Double(h) * hourHeight) < 11)
+                                let hidden = h == 0 || (todayShown && abs(nowY - Double(h) * hourHeight) < 11)
                                 HStack(alignment: .top, spacing: 0) {
                                     hourLabel(h, hidden: hidden).frame(width: gutter - 8, alignment: .trailing).padding(.trailing, 8)
                                     Rectangle().fill(Theme.line).frame(height: 1)
@@ -157,9 +209,9 @@ private struct WeekGrid: View {
                         }
                         HStack(alignment: .top, spacing: 0) {
                             Spacer().frame(width: gutter, height: 1)
-                            ForEach(Array(days.enumerated()), id: \.element) { i, d in
+                            strip(colW, all) { i, d in
                                 DayColumn(
-                                    day: d, index: i, count: days.count,
+                                    day: d, index: i - buffer, count: count,
                                     events: shown(on: d, events: events, preview: preview),
                                     hourHeight: hourHeight, now: now,
                                     preview: preview.flatMap { $0.to == d ? $0 : nil },
@@ -167,7 +219,6 @@ private struct WeekGrid: View {
                                     ghosts: preview.flatMap { $0.from == d && $0.to != d ? $0.own : nil } ?? [],
                                     drag: $drag, end: finish
                                 )
-                                .frame(maxWidth: .infinity)
                                 .frame(height: hourHeight * 24)
                                 .overlay(alignment: .leading) { Rectangle().fill(Theme.line).frame(width: 1) }
                                 .zIndex(preview?.to == d ? 1 : 0)
@@ -175,7 +226,7 @@ private struct WeekGrid: View {
                             Spacer().frame(width: gutter, height: 1)
                         }
                         if let todayIndex {
-                            NowLine(time: now, index: todayIndex, count: days.count, gutter: gutter)
+                            NowLine(time: now, x: CGFloat(todayIndex - buffer) * colW + scrollX, column: colW, width: colW * CGFloat(count), gutter: gutter)
                                 .frame(height: 12)
                                 .offset(y: nowY - 6)
                                 .allowsHitTesting(false)
@@ -189,7 +240,7 @@ private struct WeekGrid: View {
                     if let d = drag, let e = events.first(where: { $0.id == d.id }) {
                         proxy.scrollTo(max(0, cal.component(.hour, from: e.start) - 2), anchor: .top)
                     } else {
-                        proxy.scrollTo(todayIndex != nil ? max(0, cal.component(.hour, from: now) - 3) : 7, anchor: .top)
+                        proxy.scrollTo(todayShown ? max(0, cal.component(.hour, from: now) - 3) : 7, anchor: .top)
                     }
                 }
             }
@@ -207,11 +258,6 @@ private struct WeekGrid: View {
                 }
             }
             .animation(.snappy(duration: 0.2), value: preview?.note)
-            .background {
-                GeometryReader { geo in
-                    SwipeCatcher(step: (geo.size.width - gutter * 2) / CGFloat(count)) { n in if drag == nil { onStep(n) } }
-                }
-            }
             .gesture(
                 MagnifyGesture()
                     .onChanged { v in
@@ -222,6 +268,7 @@ private struct WeekGrid: View {
                     .onEnded { _ in pinchBase = nil }
             )
         }
+        .background(SwipeCatcher(onDelta: { scroll($0, colW) }, onEnd: { settle(colW) }))
     }
 
     private func hourLabel(_ h: Int, hidden: Bool) -> some View {
@@ -559,22 +606,27 @@ private struct AllDayBanner: View {
 
 private struct NowLine: View {
     let time: Date
-    let index: Int
-    let count: Int
+    let x: CGFloat
+    let column: CGFloat
+    let width: CGFloat
     let gutter: CGFloat
 
     var body: some View {
+        let from = max(0, x)
+        let to = min(width, x + column)
         HStack(spacing: 0) {
             label.frame(width: gutter - 4, alignment: .trailing).padding(.trailing, 4)
-            GeometryReader { geo in
-                let w = geo.size.width / CGFloat(count)
-                ZStack(alignment: .leading) {
-                    Rectangle().fill(Color.red.opacity(0.3)).frame(height: 1)
-                    Rectangle().fill(Color.red).frame(width: w, height: 2).offset(x: w * CGFloat(index))
-                    Circle().fill(Color.red).frame(width: 9, height: 9).offset(x: w * CGFloat(index) - 4.5)
+            ZStack(alignment: .leading) {
+                Rectangle().fill(Color.red.opacity(0.3)).frame(height: 1)
+                if to > from {
+                    Rectangle().fill(Color.red).frame(width: to - from, height: 2).offset(x: from)
                 }
-                .frame(maxHeight: .infinity)
+                if x >= 0 && x <= width {
+                    Circle().fill(Color.red).frame(width: 9, height: 9).offset(x: x - 4.5)
+                }
             }
+            .frame(width: width)
+            .frame(maxHeight: .infinity)
             label.frame(width: gutter - 4, alignment: .leading).padding(.leading, 4)
         }
     }
