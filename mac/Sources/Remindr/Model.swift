@@ -25,7 +25,7 @@ struct Event: Identifiable, Hashable {
 
     var background: Bool { FlexRules.isBackground(rawNotes) }
     var group: GroupTag? { GroupMarker.read(rawNotes) }
-    var task: TaskTag? { TaskMarker.read(rawNotes) }
+    var task: TaskTag? { rawNotes?.localizedCaseInsensitiveContains("[task: ") == true ? TaskMarker.read(rawNotes) : nil }
 
     func moved(_ start: Date, _ end: Date) -> Event {
         var copy = self

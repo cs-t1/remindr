@@ -102,11 +102,13 @@ struct MainShell: View {
     var body: some View {
         HStack(spacing: 0) {
             Sidebar()
+                .focusEffectDisabled()
                 .frame(width: 236)
                 .background(Theme.sidebar)
             Rectangle().fill(Theme.line).frame(width: 1)
             VStack(spacing: 0) {
                 HeaderBar()
+                    .focusEffectDisabled()
                 Group {
                     switch nav.pane {
                     case .today: TodayView()
@@ -399,7 +401,7 @@ private struct SidebarTasks: View {
     var body: some View {
         let open = store.tasks.sorted { ($0.due ?? .distantFuture, $0.title) < ($1.due ?? .distantFuture, $1.title) }
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text("Drag a task onto the calendar").font(.system(size: 10.5)).foregroundStyle(.secondary)
                     Spacer()

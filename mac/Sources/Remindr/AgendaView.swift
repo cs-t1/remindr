@@ -643,16 +643,18 @@ private struct DayColumn: View {
                 }
             }
             .animation(.snappy(duration: 0.18), value: events.map { [$0.start, $0.end] })
-            .overlay {
-                if dropping { RoundedRectangle(cornerRadius: 4).fill(Color.accentColor.opacity(0.08)).allowsHitTesting(false) }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+            .background {
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(Color.accentColor.opacity(dropping ? 0.08 : 0))
+                    .contentShape(Rectangle())
+                    .dropDestination(for: String.self) { items, location in
+                        guard let s = items.first, s.hasPrefix("task:"), let t = store.tasks.first(where: { $0.id == String(s.dropFirst(5)) }) else { return false }
+                        let minutes = min(24 * 60 - 15, max(0, Reflow.snap(location.y / hourHeight * 60 - 15)))
+                        store.timebox(t, at: dayStart.addingTimeInterval(TimeInterval(minutes * 60)))
+                        return true
+                    } isTargeted: { dropping = $0 }
             }
-            .contentShape(Rectangle())
-            .dropDestination(for: String.self) { items, location in
-                guard let s = items.first, s.hasPrefix("task:"), let t = store.tasks.first(where: { $0.id == String(s.dropFirst(5)) }) else { return false }
-                let minutes = min(24 * 60 - 15, max(0, Reflow.snap(location.y / hourHeight * 60 - 15)))
-                store.timebox(t, at: dayStart.addingTimeInterval(TimeInterval(minutes * 60)))
-                return true
-            } isTargeted: { dropping = $0 }
         }
     }
 
