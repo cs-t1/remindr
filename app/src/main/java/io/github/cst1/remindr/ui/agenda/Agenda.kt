@@ -333,6 +333,7 @@ fun AgendaList(vm: AgendaViewModel, modifier: Modifier = Modifier, onOpen: (Agen
                         )
                     }
                 }
+                io.github.cst1.remindr.ui.common.ChoiceRow(listOf("Day", "3d", "List"), mode, ::pick, Modifier.padding(start = 8.dp).width(132.dp), compact = true)
                 androidx.compose.material3.IconButton(onClick = { query = if (query == null) "" else null }) {
                     androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Search, contentDescription = "Search")
                 }
@@ -353,9 +354,6 @@ fun AgendaList(vm: AgendaViewModel, modifier: Modifier = Modifier, onOpen: (Agen
                 Spacer(Modifier.weight(1f))
                 io.github.cst1.remindr.ui.common.ChoiceRow(listOf("Day", "3 days", "List"), mode, ::pick, Modifier.width(196.dp), compact = true)
             }
-        }
-        if (full) {
-            io.github.cst1.remindr.ui.common.ChoiceRow(listOf("Day", "3 days", "List"), mode, ::pick, Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 6.dp), compact = true)
         }
         query?.let { q ->
             androidx.compose.material3.OutlinedTextField(
