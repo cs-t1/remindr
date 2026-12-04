@@ -132,43 +132,41 @@ private struct HeaderBar: View {
 
     var body: some View {
         @Bindable var nav = nav
-        ZStack {
-            HStack(spacing: 10) {
-                if nav.pane == .agenda {
-                    DateStepper()
-                    let invites = store.visible.filter { $0.reply == .pending && $0.end > store.now }.count
-                    if invites > 0 {
-                        Button { nav.mode = .list; nav.anchor = Calendar.current.startOfDay(for: store.now) } label: {
-                            Text("\(invites)")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(.white)
-                                .frame(minWidth: 18, minHeight: 18)
-                                .background(Color.red, in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .help("\(invites) invitation\(invites == 1 ? "" : "s") waiting for an answer")
+        HStack(spacing: 10) {
+            if nav.pane == .agenda {
+                DateStepper()
+                let invites = store.visible.filter { $0.reply == .pending && $0.end > store.now }.count
+                if invites > 0 {
+                    Button { nav.mode = .list; nav.anchor = Calendar.current.startOfDay(for: store.now) } label: {
+                        Text("\(invites)")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(minWidth: 18, minHeight: 18)
+                            .background(Color.red, in: Circle())
                     }
-                } else {
-                    Text(nav.pane == .agenda ? "Calendar" : nav.pane.title).font(.headline)
+                    .buttonStyle(.plain)
+                    .help("\(invites) invitation\(invites == 1 ? "" : "s") waiting for an answer")
                 }
-                Spacer()
-                Button { nav.quickAdd.toggle() } label: { Image(systemName: "plus") }
-                    .buttonStyle(Chip())
-                    .help("Quick Add (⌘N)")
-                    .popover(isPresented: $nav.quickAdd, arrowEdge: .bottom) { QuickAddPopover(done: { nav.quickAdd = false }) }
-                Button { store.refresh() } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .rotationEffect(.degrees(store.refreshing ? 360 : 0))
-                        .animation(store.refreshing ? .linear(duration: 0.8).repeatForever(autoreverses: false) : .default, value: store.refreshing)
-                }
-                .buttonStyle(Chip())
-                .help("Reload calendars (⌘R)")
-                if nav.pane == .agenda {
-                    SearchField(text: $nav.search).frame(width: 190)
-                }
+            } else {
+                Text(nav.pane == .agenda ? "Calendar" : nav.pane.title).font(.headline)
             }
+            Spacer()
             if nav.pane == .agenda {
                 PillPicker(selection: $nav.mode)
+            }
+            Button { nav.quickAdd.toggle() } label: { Image(systemName: "plus") }
+                .buttonStyle(Chip())
+                .help("Quick Add (⌘N)")
+                .popover(isPresented: $nav.quickAdd, arrowEdge: .bottom) { QuickAddPopover(done: { nav.quickAdd = false }) }
+            Button { store.refresh() } label: {
+                Image(systemName: "arrow.clockwise")
+                    .rotationEffect(.degrees(store.refreshing ? 360 : 0))
+                    .animation(store.refreshing ? .linear(duration: 0.8).repeatForever(autoreverses: false) : .default, value: store.refreshing)
+            }
+            .buttonStyle(Chip())
+            .help("Reload calendars (⌘R)")
+            if nav.pane == .agenda {
+                SearchField(text: $nav.search).frame(width: 190)
             }
         }
         .padding(.horizontal, 14)
