@@ -357,7 +357,7 @@ private struct WeekGrid: View {
         }
         func minutes(_ d: Date) -> Int { Int((d.timeIntervalSince(to) / 60).rounded()) }
         let horizon = min(Reflow.day + 12 * 60, max(Reflow.day, pool.map { minutes($0.0.end) }.max() ?? Reflow.day))
-        var rules = pool.map { pair in fixedRule(pair.1, day: to, events: events) ?? store.rule(pair.1) }
+        var rules = pool.map { pair in fixedRule(pair.0, day: to, events: events) ?? store.rule(pair.1) }
         if horizon > Reflow.day {
             let next = cal.date(byAdding: .day, value: 1, to: to)!
             let ids = Set(pool.map(\.0.id))
