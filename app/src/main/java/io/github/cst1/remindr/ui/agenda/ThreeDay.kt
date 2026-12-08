@@ -209,6 +209,28 @@ fun DayStrip(
     BoxWithConstraints(modifier.padding(horizontal = 8.dp)) {
         val column = (maxWidth - gutter) / 3
         val colPx = with(LocalDensity.current) { column.toPx() }
+        val edgePx = with(LocalDensity.current) { 40.dp.toPx() }
+        val scrolled = { state.firstVisibleItemIndex * colPx + state.firstVisibleItemScrollOffset }
+        var edge by remember { mutableStateOf<Float?>(null) }
+        var bounds by remember { mutableStateOf(0f to 0f) }
+        val pulling = edge != null
+        LaunchedEffect(pulling) {
+            while (pulling) {
+                val x = edge ?: break
+                val dir = when {
+                    x < bounds.first + edgePx -> -1
+                    x > bounds.second - edgePx -> 1
+                    else -> 0
+                }
+                val next = (state.firstVisibleItemIndex + dir).coerceIn(0, (days.size - 3).coerceAtLeast(0))
+                if (dir != 0 && next != state.firstVisibleItemIndex) {
+                    state.animateScrollToItem(next)
+                    delay(350)
+                } else {
+                    delay(60)
+                }
+            }
+        }
         Row(Modifier.fillMaxSize().then(pointer)) {
             Column(Modifier.width(gutter).fillMaxHeight()) {
                 Spacer(Modifier.height(headerHeight + allDayHeight))
@@ -225,8 +247,8 @@ fun DayStrip(
             }
             LazyRow(
                 state = state,
+                modifier = Modifier.fillMaxSize().onGloballyPositioned { val x = it.positionInRoot().x; bounds = x to x + it.size.width },
                 flingBehavior = androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior(state, androidx.compose.foundation.gestures.snapping.SnapPosition.Start),
-                modifier = Modifier.fillMaxSize(),
             ) {
                 itemsIndexed(days, key = { _, d -> d.date.toString() }) { i, day ->
                     val isToday = day.date == today
@@ -260,6 +282,7 @@ fun DayStrip(
                                 DayColumn(
                                     day, grid.hourHeight, isToday = isToday, now = now, onOpen = onOpen, onMore = onMore, modifier = Modifier.fillMaxWidth(), edit = edit, next = days.getOrNull(i + 1),
                                     index = i, colPx = colPx, target = target.takeIf { edit != null }, onCross = { to, p -> cross = p?.let { to to it } }, incoming = cross?.takeIf { it.first == i }?.second,
+                                    scrolled = scrolled, onEdge = { edge = it },
                                 )
                             }
                         }
@@ -543,6 +566,8 @@ private fun DayColumn(
     target: ((Int) -> ColumnModel?)? = null,
     onCross: (Int, Preview?) -> Unit = { _, _ -> },
     incoming: Preview? = null,
+    scrolled: () -> Float = { 0f },
+    onEdge: (Float?) -> Unit = {},
 ) {
     val outline = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
     val laidOut = remember(day) { layout(day) }
@@ -633,17 +658,28 @@ private fun DayColumn(
         overlap = false
         drag = Drag(id, mode, 0)
     }
-    fun dragBy(dx: Float, dy: Float) {
+    var origin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    var startX by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    var startScroll by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    fun dragBy(dy: Float) {
         live.floatValue += dy
         val step = Reflow.snap(live.floatValue / hourPx * 60.0)
         val d = drag ?: return
         var days = 0
         if (d.mode == DragMode.MOVE && target != null && colPx > 0f && mainOf(d.id.toInt()) == null) {
-            liveX.floatValue += dx
-            days = (liveX.floatValue / colPx).roundToInt()
+            days = ((liveX.floatValue - startX + scrolled() - startScroll) / colPx).roundToInt()
             while (days != 0 && target.invoke(index + days) == null) days -= if (days > 0) 1 else -1
         }
         if (d.step != step || d.days != days) drag = d.copy(step = step, days = days)
+    }
+    val pinnable = androidx.compose.ui.layout.LocalPinnableContainer.current
+    val dragging = drag?.mode == DragMode.MOVE
+    androidx.compose.runtime.DisposableEffect(dragging) {
+        val handle = if (dragging) pinnable?.pin() else null
+        onDispose { handle?.release() }
+    }
+    LaunchedEffect(dragging) {
+        if (dragging) androidx.compose.runtime.snapshotFlow { scrolled() }.collect { dragBy(0f) }
     }
     fun commit() {
         val d = drag ?: return
@@ -684,7 +720,6 @@ private fun DayColumn(
             },
         )
     }
-    var origin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     var dropping by remember { mutableStateOf(false) }
     val hourPxNow by rememberUpdatedState(hourPx)
     val onTask by rememberUpdatedState(edit?.onTask)
@@ -786,14 +821,22 @@ private fun DayColumn(
                 }
                 else -> Modifier.pointerInput(day, id, "hold") {
                     detectDragGesturesAfterLongPress(
-                        onDragStart = {
+                        onDragStart = { at ->
                             haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                             selected = id
                             startDrag(id, DragMode.MOVE)
+                            startX = origin.x + at.x
+                            liveX.floatValue = startX
+                            startScroll = scrolled()
                         },
-                        onDrag = { change, amount -> change.consume(); dragBy(amount.x, amount.y) },
-                        onDragEnd = { commit() },
-                        onDragCancel = { drag = null; live.floatValue = 0f; liveX.floatValue = 0f },
+                        onDrag = { change, amount ->
+                            change.consume()
+                            liveX.floatValue = origin.x + change.position.x
+                            dragBy(amount.y)
+                            onEdge(liveX.floatValue)
+                        },
+                        onDragEnd = { onEdge(null); onCross(-1, null); commit() },
+                        onDragCancel = { onEdge(null); onCross(-1, null); drag = null; live.floatValue = 0f; liveX.floatValue = 0f },
                     )
                 }
             }
@@ -828,7 +871,7 @@ private fun DayColumn(
                             .pointerInput(day, id, mode) {
                                 detectVerticalDragGestures(
                                     onDragStart = { startDrag(id, mode) },
-                                    onVerticalDrag = { change, amount -> change.consume(); dragBy(0f, amount) },
+                                    onVerticalDrag = { change, amount -> change.consume(); dragBy(amount) },
                                     onDragEnd = { commit() },
                                     onDragCancel = { drag = null; live.floatValue = 0f; liveX.floatValue = 0f },
                                 )
