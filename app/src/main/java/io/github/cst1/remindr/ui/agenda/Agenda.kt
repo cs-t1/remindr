@@ -201,7 +201,7 @@ class AgendaViewModel(private val c: AppContainer) : ViewModel() {
             val main = moves.first()
             val fmt = io.github.cst1.remindr.ui.common.timeFormat
             val resized = java.time.Duration.between(main.start, main.end) != java.time.Duration.between(main.event.start, main.event.end)
-            val text = (if (resized) "${main.event.title} now ${main.start.format(fmt)}–${main.end.format(fmt)}" else "${main.event.title} moved to ${main.start.format(fmt)}") +
+            val text = (if (resized) "${main.event.title} now ${main.start.format(fmt)}–${main.end.format(fmt)}" else "${main.event.title} moved to ${if (main.start.toLocalDate() != main.event.start.toLocalDate()) main.start.format(java.time.format.DateTimeFormatter.ofPattern("EEE d ")) else ""}${main.start.format(fmt)}") +
                 if (moves.size > 1) " · ${moves.size - 1} more shifted" else ""
             undoable.tryEmit(text to {
                 before.forEach { (id, start, end) -> c.calendar.move(id, start, end) }
